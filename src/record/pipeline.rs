@@ -47,7 +47,7 @@ impl Recorder {
         let state_c = Arc::clone(&state);
 
         let join = thread::Builder::new()
-            .name("ploom-record".into())
+            .name("zoomzoop-record".into())
             .spawn(move || {
                 let result = run_recording(config, stop_c, Arc::clone(&state_c));
                 let mut guard = state_c.lock().unwrap();
@@ -110,8 +110,8 @@ fn run_recording(
     let temp_dir = config
         .output
         .parent()
-        .map(|p| p.join(".ploom-tmp"))
-        .unwrap_or_else(|| PathBuf::from(".ploom-tmp"));
+        .map(|p| p.join(".zoomzoop-tmp"))
+        .unwrap_or_else(|| PathBuf::from(".zoomzoop-tmp"));
     std::fs::create_dir_all(&temp_dir)?;
     let video_only = temp_dir.join(format!(
         "video-{}.mp4",
@@ -134,7 +134,7 @@ fn run_recording(
     let mut wav = match &mic {
         Ok(m) => Some(WavWriter::create(&wav_path, m.sample_rate, m.channels)?),
         Err(err) => {
-            eprintln!("[ploom] mic unavailable, recording silent video: {err:#}");
+            eprintln!("[zoomzoop] mic unavailable, recording silent video: {err:#}");
             None
         }
     };
@@ -196,7 +196,7 @@ fn run_recording(
                 frames_written += 1;
             }
             Err(err) => {
-                eprintln!("[ploom] capture frame failed: {err:#}");
+                eprintln!("[zoomzoop] capture frame failed: {err:#}");
             }
         }
     }

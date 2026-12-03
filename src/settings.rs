@@ -136,7 +136,7 @@ impl Settings {
     pub fn next_output_path(&self) -> Result<PathBuf> {
         self.ensure_save_folder()?;
         let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
-        Ok(self.save_folder.join(format!("ploom-{stamp}.mp4")))
+        Ok(self.save_folder.join(format!("zoomzoop-{stamp}.mp4")))
     }
 }
 
@@ -155,29 +155,29 @@ pub fn settings_path() -> PathBuf {
 
 fn dirs_config() -> PathBuf {
     if let Some(base) = std::env::var_os("APPDATA") {
-        return PathBuf::from(base).join("Ploom");
+        return PathBuf::from(base).join("Zoomzoop");
     }
     if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home).join(".config").join("ploom");
+        return PathBuf::from(home).join(".config").join("zoomzoop");
     }
-    PathBuf::from(".").join("ploom-config")
+    PathBuf::from(".").join("zoomzoop-config")
 }
 
 pub fn default_save_folder() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
         if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join("Movies").join("Ploom");
+            return PathBuf::from(home).join("Movies").join("Zoomzoop");
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
         if let Some(profile) = std::env::var_os("USERPROFILE") {
-            return PathBuf::from(profile).join("Videos").join("Ploom");
+            return PathBuf::from(profile).join("Videos").join("Zoomzoop");
         }
         if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join("Videos").join("Ploom");
+            return PathBuf::from(home).join("Videos").join("Zoomzoop");
         }
     }
-    PathBuf::from(".").join("PloomRecordings")
+    PathBuf::from(".").join("ZoomzoopRecordings")
 }

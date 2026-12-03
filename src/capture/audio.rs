@@ -70,7 +70,7 @@ fn build_f32_stream(
     tx: Sender<Vec<f32>>,
     running: Arc<AtomicBool>,
 ) -> Result<Stream> {
-    let err_fn = |err| eprintln!("[ploom] mic stream error: {err}");
+    let err_fn = |err| eprintln!("[zoomzoop] mic stream error: {err}");
     let stream = device.build_input_stream(
         config,
         move |data: &[f32], _| {
@@ -91,7 +91,7 @@ fn build_i16_stream(
     tx: Sender<Vec<f32>>,
     running: Arc<AtomicBool>,
 ) -> Result<Stream> {
-    let err_fn = |err| eprintln!("[ploom] mic stream error: {err}");
+    let err_fn = |err| eprintln!("[zoomzoop] mic stream error: {err}");
     let stream = device.build_input_stream(
         config,
         move |data: &[i16], _| {
@@ -117,7 +117,7 @@ fn build_u16_stream(
     tx: Sender<Vec<f32>>,
     running: Arc<AtomicBool>,
 ) -> Result<Stream> {
-    let err_fn = |err| eprintln!("[ploom] mic stream error: {err}");
+    let err_fn = |err| eprintln!("[zoomzoop] mic stream error: {err}");
     let stream = device.build_input_stream(
         config,
         move |data: &[u16], _| {

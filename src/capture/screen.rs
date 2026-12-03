@@ -49,7 +49,7 @@ pub fn list_windows() -> Result<Vec<WindowInfo>> {
             continue;
         }
         let app_name = w.app_name().to_string();
-        if title.contains("Ploom") || app_name.to_lowercase().contains("ploom") {
+        if title.contains("Zoomzoop") || app_name.to_lowercase().contains("zoomzoop") {
             continue;
         }
         let width = w.width();

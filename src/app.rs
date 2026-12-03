@@ -7,7 +7,7 @@ use crate::settings::{CaptureMode, Quality, Settings};
 use eframe::egui::{self, Color32, RichText};
 use std::sync::{Arc, Mutex};
 
-pub struct PloomApp {
+pub struct ZoomzoopApp {
     settings: Settings,
     displays: Vec<DisplayInfo>,
     windows: Vec<WindowInfo>,
@@ -22,7 +22,7 @@ pub struct PloomApp {
     error: Option<String>,
 }
 
-impl PloomApp {
+impl ZoomzoopApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         let settings = Settings::load();
         let _ = settings.ensure_save_folder();
@@ -35,7 +35,7 @@ impl PloomApp {
                 Some(handle)
             }
             Err(err) => {
-                eprintln!("[ploom] camera start failed: {err:#}");
+                eprintln!("[zoomzoop] camera start failed: {err:#}");
                 None
             }
         };
@@ -180,7 +180,7 @@ impl PloomApp {
     }
 }
 
-impl eframe::App for PloomApp {
+impl eframe::App for ZoomzoopApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_recorder();
 
@@ -206,7 +206,7 @@ impl eframe::App for PloomApp {
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.add_space(8.0);
-            ui.heading(RichText::new("Ploom").size(32.0).color(Color32::from_rgb(40, 160, 100)));
+            ui.heading(RichText::new("Zoomzoop").size(32.0).color(Color32::from_rgb(40, 160, 100)));
             ui.label(
                 RichText::new("Screen + circular webcam recorder")
                     .color(Color32::from_rgb(140, 140, 140)),

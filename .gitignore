@@ -1,6 +1,6 @@
 /target
 **/*.rs.bk
-.ploom-tmp/
+.zoomzoop-tmp/
 *.mp4
 *.wav
 .DS_Store

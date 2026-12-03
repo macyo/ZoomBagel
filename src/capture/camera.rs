@@ -24,10 +24,10 @@ impl CameraHandle {
         let stop_clone = Arc::clone(&stop);
 
         let join = thread::Builder::new()
-            .name("ploom-camera".into())
+            .name("zoomzoop-camera".into())
             .spawn(move || {
                 if let Err(err) = camera_loop(device_index, frame_clone, stop_clone) {
-                    eprintln!("[ploom] camera error: {err:#}");
+                    eprintln!("[zoomzoop] camera error: {err:#}");
                 }
             })
             .context("spawning camera thread")?;
@@ -76,10 +76,10 @@ fn camera_loop(
                         *guard = Some(rgba);
                     }
                 }
-                Err(err) => eprintln!("[ploom] decode frame: {err}"),
+                Err(err) => eprintln!("[zoomzoop] decode frame: {err}"),
             },
             Err(err) => {
-                eprintln!("[ploom] camera frame: {err}");
+                eprintln!("[zoomzoop] camera frame: {err}");
                 thread::sleep(Duration::from_millis(50));
             }
         }

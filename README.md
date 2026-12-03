@@ -1,4 +1,4 @@
-# Ploom
+# Zoomzoop
 
 Cross-platform Loom-style screen recorder: capture your screen or a window, overlay a circular webcam bubble with a customizable ring, and export an H.264 MP4 with microphone audio.
 
@@ -9,7 +9,7 @@ Cross-platform Loom-style screen recorder: capture your screen or a window, over
 - Webcam burned into the exported video
 - Microphone audio in the MP4
 - Low / Medium / High quality presets
-- Choose a save folder (defaults to `Videos/Ploom` on Windows, `Movies/Ploom` on macOS)
+- Choose a save folder (defaults to `Videos/Zoomzoop` on Windows, `Movies/Zoomzoop` on macOS)
 
 ## Prerequisites
 
@@ -30,7 +30,7 @@ cargo --version
 
 ### 2. FFmpeg
 
-Ploom shells out to FFmpeg for H.264 + AAC encoding.
+Zoomzoop shells out to FFmpeg for H.264 + AAC encoding.
 
 ```powershell
 winget install --id Gyan.FFmpeg -e
@@ -52,7 +52,7 @@ winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--wait
 
 ### 4. Permissions
 
-On first run, allow **camera** and **microphone** access for the terminal / Ploom in Windows Privacy settings.
+On first run, allow **camera** and **microphone** access for the terminal / Zoomzoop in Windows Privacy settings.
 
 ## Build and run
 
@@ -65,7 +65,6 @@ From PowerShell in this folder (sets up the MSVC linker env automatically):
 Or manually after opening a **x64 Native Tools** / Developer prompt:
 
 ```powershell
-cd "C:\Users\eikel\Cursor Projects\Ploom"
 cargo run --release
 ```
 
@@ -102,8 +101,11 @@ src/
 ## macOS notes
 
 ```bash
+git clone https://github.com/macyo/Zoomzoop.git
+cd Zoomzoop
 xcode-select --install
-brew install ffmpeg
+brew install rustup ffmpeg
+rustup-init   # then restart the terminal
 cargo run --release
 ```
 

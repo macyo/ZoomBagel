@@ -3,11 +3,11 @@ use crate::record::compose::render_bubble_preview;
 use crate::settings::RingSettings;
 use egui::{Context, Id, Pos2, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
 
-pub const BUBBLE_TITLE: &str = "Ploom Camera";
-pub const MAIN_TITLE: &str = "Ploom";
+pub const BUBBLE_TITLE: &str = "Zoomzoop Camera";
+pub const MAIN_TITLE: &str = "Zoomzoop";
 
 fn bubble_viewport_id() -> ViewportId {
-    ViewportId::from_hash_of("ploom_webcam_bubble")
+    ViewportId::from_hash_of("zoomzoop_webcam_bubble")
 }
 
 pub fn show_bubble_viewport(
@@ -45,7 +45,7 @@ pub fn show_bubble_viewport(
                 let cam = camera_frames.lock().ok().and_then(|g| g.clone());
                 let color = render_bubble_preview(cam.as_ref(), ring, mirror, flip_vertical);
                 let texture = ctx.load_texture(
-                    "ploom_bubble_preview",
+                    "zoomzoop_bubble_preview",
                     color,
                     egui::TextureOptions::LINEAR,
                 );
@@ -53,7 +53,7 @@ pub fn show_bubble_viewport(
                 let response = ui.image((texture.id(), size));
                 let response = ui.interact(
                     response.rect,
-                    Id::new("ploom_bubble_drag"),
+                    Id::new("zoomzoop_bubble_drag"),
                     egui::Sense::click_and_drag(),
                 );
 
