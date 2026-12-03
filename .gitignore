@@ -1,0 +1,6 @@
+/target
+**/*.rs.bk
+.ploom-tmp/
+*.mp4
+*.wav
+.DS_Store
