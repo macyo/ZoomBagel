@@ -1,5 +1,9 @@
 use anyhow::{anyhow, Context, Result};
 use image::RgbaImage;
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -30,11 +34,11 @@ pub fn list_displays() -> Result<Vec<DisplayInfo>> {
     for (index, m) in monitors.into_iter().enumerate() {
         out.push(DisplayInfo {
             index,
-            name: m.name().to_string(),
-            width: m.width(),
-            height: m.height(),
-            x: m.x(),
-            y: m.y(),
+            name: m.name().context("reading monitor name")?,
+            width: m.width().context("reading monitor width")?,
+            height: m.height().context("reading monitor height")?,
+            x: m.x().context("reading monitor x")?,
+            y: m.y().context("reading monitor y")?,
         });
     }
     Ok(out)
@@ -44,27 +48,27 @@ pub fn list_windows() -> Result<Vec<WindowInfo>> {
     let windows = xcap::Window::all().context("listing windows")?;
     let mut out = Vec::new();
     for w in windows {
-        let title = w.title().to_string();
+        let title = w.title().context("reading window title")?;
         if title.trim().is_empty() {
             continue;
         }
-        let app_name = w.app_name().to_string();
+        let app_name = w.app_name().context("reading window app name")?;
         if title.contains("Zoomzoop") || app_name.to_lowercase().contains("zoomzoop") {
             continue;
         }
-        let width = w.width();
-        let height = w.height();
+        let width = w.width().context("reading window width")?;
+        let height = w.height().context("reading window height")?;
         if width < 64 || height < 64 {
             continue;
         }
         out.push(WindowInfo {
-            id: w.id(),
+            id: w.id().context("reading window id")?,
             title,
             app_name,
             width,
             height,
-            x: w.x(),
-            y: w.y(),
+            x: w.x().context("reading window x")?,
+            y: w.y().context("reading window y")?,
         });
     }
     Ok(out)
@@ -75,35 +79,181 @@ pub enum CaptureTarget {
     Window(u32),
 }
 
+/// macOS full-screen capture via ScreenCaptureKit, excluding this process's
+/// windows (transparent bubble/settings ghost that CGWindowListCreateImage
+/// cannot reliably drop).
+#[cfg(target_os = "macos")]
+struct MacDisplayStream {
+    _recorder: xcap::VideoRecorder,
+    latest: Arc<Mutex<Option<RgbaImage>>>,
+    origin: (i32, i32),
+    _drain: JoinHandle<()>,
+    stop_tx: Option<mpsc::Sender<()>>,
+}
+
+#[cfg(target_os = "macos")]
+impl MacDisplayStream {
+    fn start(index: usize, fps: u32) -> Result<Self> {
+        // Caller must surface Zoomzoop windows on the *main* thread before this
+        // so ScreenCaptureKit's excludes_own_windows can see them. Do not touch
+        // NSWindow from this record-thread path (AppKit will trap).
+        let monitors = xcap::Monitor::all().context("listing monitors")?;
+        let m = monitors
+            .get(index)
+            .ok_or_else(|| anyhow!("display {index} not found"))?
+            .clone();
+        let x = m.x().context("reading monitor x")?;
+        let y = m.y().context("reading monitor y")?;
+
+        let options = xcap::VideoRecorderOptions::default()
+            .fps(fps.clamp(1, 60))
+            .captures_cursor(true)
+            .excludes_own_windows(true);
+
+        let (recorder, rx) = m
+            .video_recorder_with_options(options)
+            .map_err(|e| anyhow!("ScreenCaptureKit recorder: {e}"))?;
+        recorder
+            .start()
+            .map_err(|e| anyhow!("starting ScreenCaptureKit: {e}"))?;
+
+        let latest = Arc::new(Mutex::new(None));
+        let latest_c = Arc::clone(&latest);
+        let (stop_tx, stop_rx) = mpsc::channel();
+        let drain = thread::Builder::new()
+            .name("zoomzoop-sck-drain".into())
+            .spawn(move || drain_frames(rx, stop_rx, latest_c))
+            .context("spawning ScreenCaptureKit drain")?;
+
+        // Wait briefly for the first frame so encoding doesn't start empty.
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            if latest
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|_| ()))
+                .is_some()
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        Ok(Self {
+            _recorder: recorder,
+            latest,
+            origin: (x, y),
+            _drain: drain,
+            stop_tx: Some(stop_tx),
+        })
+    }
+
+    fn capture_frame(&self) -> Result<(RgbaImage, i32, i32)> {
+        let img = self
+            .latest
+            .lock()
+            .map_err(|_| anyhow!("capture lock poisoned"))?
+            .clone()
+            .ok_or_else(|| anyhow!("no ScreenCaptureKit frame yet"))?;
+        Ok((img, self.origin.0, self.origin.1))
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for MacDisplayStream {
+    fn drop(&mut self) {
+        if let Some(tx) = self.stop_tx.take() {
+            let _ = tx.send(());
+        }
+        let _ = self._recorder.stop();
+        // Drain thread exits when the recorder channel disconnects.
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn drain_frames(
+    rx: Receiver<xcap::Frame>,
+    stop_rx: Receiver<()>,
+    latest: Arc<Mutex<Option<RgbaImage>>>,
+) {
+    loop {
+        if stop_rx.try_recv().is_ok() {
+            break;
+        }
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(frame) => {
+                if let Some(img) = RgbaImage::from_raw(frame.width, frame.height, frame.raw) {
+                    if let Ok(mut guard) = latest.lock() {
+                        *guard = Some(img);
+                    }
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
 pub struct ScreenCapturer {
     target: CaptureTarget,
+    fps: u32,
+    #[cfg(target_os = "macos")]
+    mac_stream: Option<MacDisplayStream>,
 }
 
 impl ScreenCapturer {
-    pub fn new(target: CaptureTarget) -> Self {
-        Self { target }
+    pub fn new(target: CaptureTarget, fps: u32) -> Result<Self> {
+        #[cfg(target_os = "macos")]
+        {
+            let mac_stream = match target {
+                CaptureTarget::Monitor(index) => Some(MacDisplayStream::start(index, fps)?),
+                CaptureTarget::Window(_) => None,
+            };
+            Ok(Self {
+                target,
+                fps,
+                mac_stream,
+            })
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = fps;
+            Ok(Self { target, fps })
+        }
     }
 
     pub fn capture_frame(&self) -> Result<(RgbaImage, i32, i32)> {
         match self.target {
             CaptureTarget::Monitor(index) => {
-                let monitors = xcap::Monitor::all().context("listing monitors")?;
-                let m = monitors
-                    .get(index)
-                    .ok_or_else(|| anyhow!("display {index} not found"))?;
-                let x = m.x();
-                let y = m.y();
-                let img = m.capture_image().context("capturing monitor")?;
-                Ok((img, x, y))
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = index;
+                    self.mac_stream
+                        .as_ref()
+                        .ok_or_else(|| anyhow!("ScreenCaptureKit stream missing"))?
+                        .capture_frame()
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let _ = self.fps;
+                    let monitors = xcap::Monitor::all().context("listing monitors")?;
+                    let m = monitors
+                        .get(index)
+                        .ok_or_else(|| anyhow!("display {index} not found"))?;
+                    let x = m.x().context("reading monitor x")?;
+                    let y = m.y().context("reading monitor y")?;
+                    let img = m.capture_image().context("capturing monitor")?;
+                    Ok((img, x, y))
+                }
             }
             CaptureTarget::Window(id) => {
                 let windows = xcap::Window::all().context("listing windows")?;
                 let w = windows
                     .into_iter()
-                    .find(|w| w.id() == id)
+                    .find(|w| w.id().ok() == Some(id))
                     .ok_or_else(|| anyhow!("window {id} not found"))?;
-                let x = w.x();
-                let y = w.y();
+                let x = w.x().context("reading window x")?;
+                let y = w.y().context("reading window y")?;
                 let img = w.capture_image().context("capturing window")?;
                 Ok((img, x, y))
             }
@@ -117,15 +267,21 @@ impl ScreenCapturer {
                 let m = monitors
                     .get(index)
                     .ok_or_else(|| anyhow!("display {index} not found"))?;
-                Ok((m.width(), m.height()))
+                Ok((
+                    m.width().context("reading monitor width")?,
+                    m.height().context("reading monitor height")?,
+                ))
             }
             CaptureTarget::Window(id) => {
                 let windows = xcap::Window::all()?;
                 let w = windows
                     .into_iter()
-                    .find(|w| w.id() == id)
+                    .find(|w| w.id().ok() == Some(id))
                     .ok_or_else(|| anyhow!("window {id} not found"))?;
-                Ok((w.width(), w.height()))
+                Ok((
+                    w.width().context("reading window width")?,
+                    w.height().context("reading window height")?,
+                ))
             }
         }
     }

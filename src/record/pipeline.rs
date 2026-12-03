@@ -18,13 +18,16 @@ pub enum RecordState {
     Recording,
     Finalizing,
     Done(PathBuf),
+    Cancelled,
     Error(String),
 }
 
 pub struct Recorder {
     stop: Arc<AtomicBool>,
+    discard: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
     pub state: Arc<Mutex<RecordState>>,
+    started_at: Instant,
 }
 
 pub type SharedBubblePos = Arc<Mutex<[f32; 2]>>;
@@ -42,17 +45,21 @@ pub struct RecordConfig {
 impl Recorder {
     pub fn start(config: RecordConfig) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
+        let discard = Arc::new(AtomicBool::new(false));
         let state = Arc::new(Mutex::new(RecordState::Recording));
         let stop_c = Arc::clone(&stop);
+        let discard_c = Arc::clone(&discard);
         let state_c = Arc::clone(&state);
+        let started_at = Instant::now();
 
         let join = thread::Builder::new()
             .name("zoomzoop-record".into())
             .spawn(move || {
-                let result = run_recording(config, stop_c, Arc::clone(&state_c));
+                let result = run_recording(config, stop_c, discard_c, Arc::clone(&state_c));
                 let mut guard = state_c.lock().unwrap();
                 match result {
-                    Ok(path) => *guard = RecordState::Done(path),
+                    Ok(Some(path)) => *guard = RecordState::Done(path),
+                    Ok(None) => *guard = RecordState::Cancelled,
                     Err(err) => *guard = RecordState::Error(format!("{err:#}")),
                 }
             })
@@ -60,12 +67,29 @@ impl Recorder {
 
         Ok(Self {
             stop,
+            discard,
             join: Some(join),
             state,
+            started_at,
         })
     }
 
+    pub fn started_at(&self) -> Instant {
+        self.started_at
+    }
+
     pub fn request_stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Ok(mut g) = self.state.lock() {
+            if matches!(*g, RecordState::Recording) {
+                *g = RecordState::Finalizing;
+            }
+        }
+    }
+
+    /// Stop and throw away the take (no saved MP4).
+    pub fn request_discard(&self) {
+        self.discard.store(true, Ordering::SeqCst);
         self.stop.store(true, Ordering::SeqCst);
         if let Ok(mut g) = self.state.lock() {
             if matches!(*g, RecordState::Recording) {
@@ -101,9 +125,11 @@ impl Drop for Recorder {
 fn run_recording(
     config: RecordConfig,
     stop: Arc<AtomicBool>,
+    discard: Arc<AtomicBool>,
     state: Arc<Mutex<RecordState>>,
-) -> Result<PathBuf> {
-    let capturer = ScreenCapturer::new(config.target);
+) -> Result<Option<PathBuf>> {
+    let capturer = ScreenCapturer::new(config.target, config.fps)
+        .context("starting screen capturer")?;
     let (src_w, src_h) = capturer.size_hint().unwrap_or((1920, 1080));
     let (out_w, out_h) = compute_output_size(src_w, src_h, config.settings.quality);
 
@@ -130,7 +156,8 @@ fn run_recording(
         config.settings.quality,
     )?;
 
-    let mic = MicCapture::start();
+    let mic_name = config.settings.selected_mic.as_deref();
+    let mic = MicCapture::start(mic_name);
     let mut wav = match &mic {
         Ok(m) => Some(WavWriter::create(&wav_path, m.sample_rate, m.channels)?),
         Err(err) => {
@@ -201,10 +228,6 @@ fn run_recording(
         }
     }
 
-    let elapsed = record_started.elapsed().as_secs_f64().max(0.001);
-    let claimed_fps = config.fps as f64;
-    let actual_fps = frames_written as f64 / elapsed;
-
     // Final mic drain
     if let (Ok(m), Some(w)) = (&mic, wav.as_mut()) {
         m.stop();
@@ -213,6 +236,21 @@ fn run_recording(
             w.write_samples_f32(&samples)?;
         }
     }
+
+    if discard.load(Ordering::SeqCst) {
+        let _ = encoder.finish();
+        if let Some(w) = wav.take() {
+            let audio_path = w.finish()?;
+            let _ = std::fs::remove_file(audio_path);
+        }
+        let _ = std::fs::remove_file(&video_only);
+        let _ = std::fs::remove_file(&wav_path);
+        return Ok(None);
+    }
+
+    let elapsed = record_started.elapsed().as_secs_f64().max(0.001);
+    let claimed_fps = config.fps as f64;
+    let actual_fps = frames_written as f64 / elapsed;
 
     if let Ok(mut g) = state.lock() {
         *g = RecordState::Finalizing;
@@ -243,7 +281,7 @@ fn run_recording(
     }
     let _ = std::fs::remove_file(&timed_video);
 
-    Ok(final_path)
+    Ok(Some(final_path))
 }
 
 fn compose_onto(

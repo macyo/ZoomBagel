@@ -4,3 +4,5 @@
 *.mp4
 *.wav
 .DS_Store
+.venv-frames/
+tmp-frames/

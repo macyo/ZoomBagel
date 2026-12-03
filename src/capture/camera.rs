@@ -10,15 +10,24 @@ use std::time::Duration;
 
 pub type SharedCameraFrame = Arc<Mutex<Option<RgbaImage>>>;
 
+#[derive(Debug, Clone)]
+pub struct CameraDeviceInfo {
+    pub index: u32,
+    pub name: String,
+}
+
 pub struct CameraHandle {
     stop: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
     pub frame: SharedCameraFrame,
+    pub index: u32,
 }
 
 impl CameraHandle {
-    pub fn start(device_index: u32) -> Result<Self> {
-        let frame: SharedCameraFrame = Arc::new(Mutex::new(None));
+    /// Open `device_index`. If `frame` is provided, frames are written there
+    /// (so switching cameras keeps the same shared buffer for UI + recording).
+    pub fn start(device_index: u32, frame: Option<SharedCameraFrame>) -> Result<Self> {
+        let frame = frame.unwrap_or_else(|| Arc::new(Mutex::new(None)));
         let stop = Arc::new(AtomicBool::new(false));
         let frame_clone = Arc::clone(&frame);
         let stop_clone = Arc::clone(&stop);
@@ -36,6 +45,7 @@ impl CameraHandle {
             stop,
             join: Some(join),
             frame,
+            index: device_index,
         })
     }
 
@@ -98,15 +108,26 @@ fn rgb_to_rgba(rgb: &image::ImageBuffer<image::Rgb<u8>, Vec<u8>>) -> RgbaImage {
     out
 }
 
-pub fn list_cameras() -> Result<Vec<String>> {
+pub fn list_cameras() -> Result<Vec<CameraDeviceInfo>> {
     use nokhwa::query;
     use nokhwa::utils::ApiBackend;
     let cams = query(ApiBackend::Auto).context("querying cameras")?;
     if cams.is_empty() {
         return Err(anyhow!("no cameras found"));
     }
-    Ok(cams
-        .into_iter()
-        .map(|c| format!("{} ({})", c.human_name(), c.index()))
-        .collect())
+    let mut out = Vec::with_capacity(cams.len());
+    for c in cams {
+        let index = match c.index() {
+            CameraIndex::Index(i) => *i,
+            CameraIndex::String(s) => {
+                // Fall back to parsing numeric string indexes when present.
+                s.parse::<u32>().unwrap_or(out.len() as u32)
+            }
+        };
+        out.push(CameraDeviceInfo {
+            index,
+            name: c.human_name(),
+        });
+    }
+    Ok(out)
 }

@@ -1,21 +1,42 @@
-use crate::bubble::show_bubble_viewport;
-use crate::capture::camera::{list_cameras, CameraHandle, SharedCameraFrame};
+use crate::bubble::{
+    apply_opaque_settings_window_chrome, exclude_app_windows_from_capture,
+    set_settings_window_session_hidden, show_bubble_viewport, show_countdown_viewport,
+    surface_own_windows_for_exclusion, BubbleHudState,
+};
+use crate::capture::audio::{
+    default_input_device_name, empty_audio_levels, list_input_devices, AudioDeviceInfo, MicMeter,
+    SharedAudioLevels,
+};
+use crate::capture::camera::{list_cameras, CameraDeviceInfo, CameraHandle, SharedCameraFrame};
 use crate::capture::screen::{list_displays, list_windows, CaptureTarget, DisplayInfo, WindowInfo};
 use crate::record::ffmpeg::which_ffmpeg;
 use crate::record::pipeline::{RecordConfig, RecordState, Recorder, SharedBubblePos};
 use crate::settings::{CaptureMode, Quality, Settings};
 use eframe::egui::{self, Color32, RichText};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const COUNTDOWN_SECS: u64 = 5;
 
 pub struct ZoomzoopApp {
     settings: Settings,
+    /// Last persisted snapshot — used to auto-save when anything changes.
+    settings_saved: Settings,
     displays: Vec<DisplayInfo>,
     windows: Vec<WindowInfo>,
-    cameras: Vec<String>,
+    cameras: Vec<CameraDeviceInfo>,
+    mics: Vec<AudioDeviceInfo>,
     camera: Option<CameraHandle>,
     camera_frames: SharedCameraFrame,
     bubble_pos_live: SharedBubblePos,
+    bubble_dragging: bool,
+    mic_meter: Option<MicMeter>,
+    audio_levels: SharedAudioLevels,
     recorder: Option<Recorder>,
+    countdown_ends_at: Option<Instant>,
+    pending_restart: bool,
+    /// Settings window hidden during countdown/recording so it can't ghost into captures.
+    settings_window_hidden: bool,
     status: String,
     last_output: Option<String>,
     ffmpeg_ok: bool,
@@ -28,35 +49,29 @@ impl ZoomzoopApp {
         let _ = settings.ensure_save_folder();
 
         let camera_frames: SharedCameraFrame = Arc::new(std::sync::Mutex::new(None));
-        let camera = match CameraHandle::start(0) {
-            Ok(handle) => {
-                // Share the same frame buffer with UI
-                // CameraHandle owns its own frame; replace with shared by reading latest each frame instead.
-                Some(handle)
-            }
+        let cameras = list_cameras().unwrap_or_default();
+        let cam_index = settings
+            .selected_camera
+            .or_else(|| cameras.first().map(|c| c.index))
+            .unwrap_or(0);
+        let camera = match CameraHandle::start(cam_index, Some(Arc::clone(&camera_frames))) {
+            Ok(handle) => Some(handle),
             Err(err) => {
                 eprintln!("[zoomzoop] camera start failed: {err:#}");
                 None
             }
         };
 
-        // Use camera's shared frame if available
-        let camera_frames = camera
-            .as_ref()
-            .map(|c| Arc::clone(&c.frame))
-            .unwrap_or(camera_frames);
-
         let displays = list_displays().unwrap_or_default();
         let windows = list_windows().unwrap_or_default();
-        let cameras = list_cameras().unwrap_or_default();
+        let mics = list_input_devices().unwrap_or_default();
         let ffmpeg_ok = which_ffmpeg().is_some();
 
         let mut status = String::from("Ready");
         let mut error = None;
         if !ffmpeg_ok {
             error = Some(
-                "FFmpeg not found on PATH. Install with: winget install Gyan.FFmpeg — then restart the terminal."
-                    .into(),
+                "FFmpeg not found on PATH. Install FFmpeg, then restart the terminal.".into(),
             );
             status = "Missing FFmpeg".into();
         } else if camera.is_none() {
@@ -64,16 +79,29 @@ impl ZoomzoopApp {
         }
 
         let bubble_pos_live = Arc::new(Mutex::new(settings.bubble_pos));
+        let mic_meter = MicMeter::start(settings.selected_mic.as_deref()).ok();
+        let audio_levels = mic_meter
+            .as_ref()
+            .map(|m| Arc::clone(&m.levels))
+            .unwrap_or_else(empty_audio_levels);
 
         Self {
+            settings_saved: settings.clone(),
             settings,
             displays,
             windows,
             cameras,
+            mics,
             camera,
             camera_frames,
             bubble_pos_live,
+            bubble_dragging: false,
+            mic_meter,
+            audio_levels,
             recorder: None,
+            countdown_ends_at: None,
+            pending_restart: false,
+            settings_window_hidden: false,
             status,
             last_output: None,
             ffmpeg_ok,
@@ -81,10 +109,96 @@ impl ZoomzoopApp {
         }
     }
 
+    fn autosave_settings_if_changed(&mut self) {
+        // Skip while dragging the bubble — position updates every frame.
+        if self.bubble_dragging {
+            return;
+        }
+        if self.settings == self.settings_saved {
+            return;
+        }
+        match self.settings.save() {
+            Ok(()) => {
+                self.settings_saved = self.settings.clone();
+            }
+            Err(err) => {
+                self.error = Some(format!("Could not auto-save settings: {err:#}"));
+            }
+        }
+    }
+
     fn refresh_sources(&mut self) {
         self.displays = list_displays().unwrap_or_default();
         self.windows = list_windows().unwrap_or_default();
         self.cameras = list_cameras().unwrap_or_default();
+        self.mics = list_input_devices().unwrap_or_default();
+    }
+
+    fn ensure_mic_meter(&mut self) {
+        let wanted = self.settings.selected_mic.clone();
+        let needs_restart = match &self.mic_meter {
+            Some(m) => m.device_key != wanted,
+            None => true,
+        };
+        if !needs_restart {
+            return;
+        }
+        self.mic_meter = None;
+        match MicMeter::start(wanted.as_deref()) {
+            Ok(meter) => {
+                self.audio_levels = Arc::clone(&meter.levels);
+                self.mic_meter = Some(meter);
+            }
+            Err(err) => {
+                eprintln!("[zoomzoop] mic meter unavailable: {err:#}");
+                self.audio_levels = empty_audio_levels();
+            }
+        }
+    }
+
+    fn wanted_camera_index(&self) -> u32 {
+        self.settings
+            .selected_camera
+            .or_else(|| self.cameras.first().map(|c| c.index))
+            .unwrap_or(0)
+    }
+
+    fn ensure_camera(&mut self) {
+        let wanted = self.wanted_camera_index();
+        let needs_restart = match &self.camera {
+            Some(cam) => cam.index != wanted,
+            None => true,
+        };
+        if !needs_restart {
+            return;
+        }
+        if let Some(old) = self.camera.take() {
+            old.stop();
+        }
+        if let Ok(mut guard) = self.camera_frames.lock() {
+            *guard = None;
+        }
+        match CameraHandle::start(wanted, Some(Arc::clone(&self.camera_frames))) {
+            Ok(handle) => {
+                self.camera = Some(handle);
+                if self.status.starts_with("Camera unavailable") {
+                    self.status = "Ready".into();
+                }
+            }
+            Err(err) => {
+                eprintln!("[zoomzoop] camera start failed: {err:#}");
+                self.camera = None;
+            }
+        }
+    }
+
+    fn camera_label(&self) -> String {
+        let wanted = self.wanted_camera_index();
+        self.cameras
+            .iter()
+            .find(|c| c.index == wanted)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| format!("Camera {wanted}"))
     }
 
     fn is_recording(&self) -> bool {
@@ -94,7 +208,39 @@ impl ZoomzoopApp {
         )
     }
 
-    fn start_recording(&mut self) {
+    fn is_counting_down(&self) -> bool {
+        self.countdown_ends_at.is_some()
+    }
+
+    fn countdown_display(&self) -> Option<&DisplayInfo> {
+        if self.settings.capture_mode == CaptureMode::FullScreen {
+            self.displays.get(self.settings.selected_display)
+        } else {
+            self.displays.first()
+        }
+    }
+
+    fn begin_countdown(&mut self) {
+        if !self.ffmpeg_ok {
+            self.error = Some("Cannot record without FFmpeg on PATH.".into());
+            return;
+        }
+        if self.is_recording() || self.is_counting_down() {
+            return;
+        }
+        if self.settings.capture_mode == CaptureMode::Window
+            && self.settings.selected_window.is_none()
+        {
+            self.error = Some("Pick a window to record.".into());
+            return;
+        }
+        self.error = None;
+        self.status = format!("Starting in {COUNTDOWN_SECS}…");
+        self.countdown_ends_at =
+            Some(Instant::now() + Duration::from_secs(COUNTDOWN_SECS));
+    }
+
+    fn start_recording_now(&mut self) {
         if !self.ffmpeg_ok {
             self.error = Some("Cannot record without FFmpeg on PATH.".into());
             return;
@@ -122,10 +268,14 @@ impl ZoomzoopApp {
             }
         };
 
-        // Seed live position from current UI, then share it with the recorder thread.
         if let Ok(mut pos) = self.bubble_pos_live.lock() {
             *pos = self.settings.bubble_pos;
         }
+
+        // Main-thread only: let ScreenCaptureKit see our windows so it can
+        // exclude them. The record thread must not touch NSWindow.
+        surface_own_windows_for_exclusion();
+        std::thread::sleep(Duration::from_millis(50));
 
         let config = RecordConfig {
             target,
@@ -138,6 +288,8 @@ impl ZoomzoopApp {
 
         match Recorder::start(config) {
             Ok(rec) => {
+                set_settings_window_session_hidden(true);
+                self.settings_window_hidden = true;
                 self.recorder = Some(rec);
                 self.status = format!("Recording → {}", output.display());
                 self.error = None;
@@ -145,16 +297,30 @@ impl ZoomzoopApp {
                 let _ = self.settings.save();
             }
             Err(err) => {
+                set_settings_window_session_hidden(true);
+                self.settings_window_hidden = true;
                 self.error = Some(format!("Failed to start recording: {err:#}"));
             }
         }
     }
 
     fn stop_recording(&mut self) {
+        self.pending_restart = false;
         if let Some(rec) = &self.recorder {
             rec.request_stop();
             self.status = "Finalizing…".into();
         }
+    }
+
+    fn restart_recording(&mut self) {
+        if let Some(rec) = &self.recorder {
+            self.pending_restart = true;
+            rec.request_discard();
+            self.status = "Restarting…".into();
+            return;
+        }
+        self.pending_restart = false;
+        self.begin_countdown();
     }
 
     fn poll_recorder(&mut self) {
@@ -166,30 +332,123 @@ impl ZoomzoopApp {
                 self.status = format!("Saved {}", path.display());
                 self.last_output = Some(path.display().to_string());
                 self.recorder = None;
+                self.pending_restart = false;
+            }
+            RecordState::Cancelled => {
+                self.recorder = None;
+                if self.pending_restart {
+                    self.pending_restart = false;
+                    self.begin_countdown();
+                } else {
+                    self.status = "Recording discarded".into();
+                }
             }
             RecordState::Error(err) => {
                 self.error = Some(err.clone());
                 self.status = "Recording failed".into();
                 self.recorder = None;
+                self.pending_restart = false;
             }
             RecordState::Finalizing => {
-                self.status = "Finalizing…".into();
+                if !self.pending_restart {
+                    self.status = "Finalizing…".into();
+                }
             }
             RecordState::Recording => {}
+        }
+    }
+
+    fn cancel_countdown(&mut self) {
+        self.countdown_ends_at = None;
+        self.pending_restart = false;
+        self.status = "Ready".into();
+    }
+
+    fn poll_countdown(&mut self, ctx: &egui::Context) {
+        let Some(ends_at) = self.countdown_ends_at else {
+            show_countdown_viewport(ctx, None, 0, false);
+            return;
+        };
+
+        let remaining = ends_at.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            self.countdown_ends_at = None;
+            show_countdown_viewport(ctx, None, 0, false);
+            self.start_recording_now();
+            return;
+        }
+
+        let secs = remaining.as_secs_f32().ceil() as u32;
+        show_countdown_viewport(ctx, self.countdown_display(), secs.max(1), true);
+        self.status = format!("Starting in {secs}…");
+        ctx.request_repaint();
+    }
+
+    fn mic_label(&self) -> String {
+        match &self.settings.selected_mic {
+            Some(name) => name.clone(),
+            None => default_input_device_name()
+                .map(|n| format!("System default ({n})"))
+                .unwrap_or_else(|| "System default".into()),
         }
     }
 }
 
 impl eframe::App for ZoomzoopApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // Shared across all viewports. Keep alpha 0 so the circular bubble's
+        // corners stay see-through; the main UI still covers itself with panels.
+        egui::Rgba::TRANSPARENT.to_array()
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_recorder();
+        self.poll_countdown(ctx);
+        self.ensure_mic_meter();
+        self.ensure_camera();
 
-        // Keep camera frames flowing into shared buffer (already does via CameraHandle)
-        if self.camera.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        let session_active = self.is_recording() || self.is_counting_down();
+        // Keep Zoomzoop UI windows out of captures (legacy CG + DXGI paths).
+        if session_active {
+            exclude_app_windows_from_capture();
+            // Re-assert every frame — egui/winit can order the root back in.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            set_settings_window_session_hidden(true);
+            self.settings_window_hidden = true;
+        } else if self.settings_window_hidden {
+            self.settings_window_hidden = false;
+            set_settings_window_session_hidden(false);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            apply_opaque_settings_window_chrome();
+        } else {
+            // Keep settings opaque even though the GL config is alpha-capable
+            // for the bubble — transparent settings wash into CG captures.
+            apply_opaque_settings_window_chrome();
         }
 
-        show_bubble_viewport(
+        // Keep the HUD/waveform alive; slow down a bit while dragging the bubble.
+        let repaint_ms = if self.bubble_dragging { 50 } else { 33 };
+        if self.settings.show_bubble
+            || self.camera.is_some()
+            || self.is_recording()
+            || self.is_counting_down()
+        {
+            ctx.request_repaint_after(Duration::from_millis(repaint_ms));
+        }
+
+        let hud = BubbleHudState {
+            recording: self.is_recording(),
+            counting_down: self.is_counting_down(),
+            elapsed: self
+                .recorder
+                .as_ref()
+                .map(|r| r.started_at().elapsed())
+                .unwrap_or_default(),
+        };
+
+        let actions = show_bubble_viewport(
             ctx,
             &self.camera_frames,
             &self.settings.ring,
@@ -197,16 +456,52 @@ impl eframe::App for ZoomzoopApp {
             self.settings.flip_vertical,
             &mut self.settings.bubble_pos,
             self.settings.show_bubble,
+            &mut self.bubble_dragging,
+            hud,
+            &self.audio_levels,
         );
+        if actions.record {
+            self.begin_countdown();
+        }
+        if actions.stop {
+            if self.is_counting_down() {
+                self.cancel_countdown();
+            } else {
+                self.stop_recording();
+            }
+        }
+        if actions.restart {
+            self.restart_recording();
+        }
 
-        // Keep the recording thread's bubble position in sync with drags.
-        if let Ok(mut pos) = self.bubble_pos_live.lock() {
-            *pos = self.settings.bubble_pos;
+        // Avoid lock chatter with the record thread unless the bubble is moving
+        // or a take is in progress.
+        if self.is_recording() || self.bubble_dragging {
+            if let Ok(mut pos) = self.bubble_pos_live.lock() {
+                *pos = self.settings.bubble_pos;
+            }
+        }
+
+        // Re-check after bubble/HUD actions — countdown may have just started.
+        let session_active = self.is_recording() || self.is_counting_down();
+        // Do not paint the settings root while a session is active — driving
+        // CentralPanel here lets eframe re-show the transparent GL window and
+        // produces the settings "ghost" in captures.
+        if session_active {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            set_settings_window_session_hidden(true);
+            self.settings_window_hidden = true;
+            self.autosave_settings_if_changed();
+            return;
         }
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.add_space(8.0);
-            ui.heading(RichText::new("Zoomzoop").size(32.0).color(Color32::from_rgb(40, 160, 100)));
+            ui.heading(
+                RichText::new("Zoomzoop")
+                    .size(32.0)
+                    .color(Color32::from_rgb(40, 160, 100)),
+            );
             ui.label(
                 RichText::new("Screen + circular webcam recorder")
                     .color(Color32::from_rgb(140, 140, 140)),
@@ -219,8 +514,8 @@ impl eframe::App for ZoomzoopApp {
             }
 
             ui.horizontal(|ui| {
-                let recording = self.is_recording();
-                if !recording {
+                let busy = self.is_recording() || self.is_counting_down();
+                if !busy {
                     if ui
                         .add_sized(
                             [120.0, 36.0],
@@ -228,17 +523,35 @@ impl eframe::App for ZoomzoopApp {
                         )
                         .clicked()
                     {
-                        self.start_recording();
+                        self.begin_countdown();
                     }
-                } else if ui
-                    .add_sized(
-                        [120.0, 36.0],
-                        egui::Button::new(RichText::new("Stop").strong())
-                            .fill(Color32::from_rgb(180, 50, 50)),
-                    )
-                    .clicked()
-                {
-                    self.stop_recording();
+                } else if self.is_counting_down() {
+                    if ui
+                        .add_sized(
+                            [120.0, 36.0],
+                            egui::Button::new(RichText::new("Cancel").strong()),
+                        )
+                        .clicked()
+                    {
+                        self.cancel_countdown();
+                    }
+                } else {
+                    if ui
+                        .add_sized(
+                            [120.0, 36.0],
+                            egui::Button::new(RichText::new("Stop").strong())
+                                .fill(Color32::from_rgb(180, 50, 50)),
+                        )
+                        .clicked()
+                    {
+                        self.stop_recording();
+                    }
+                    if ui
+                        .add_sized([120.0, 36.0], egui::Button::new("Restart"))
+                        .clicked()
+                    {
+                        self.restart_recording();
+                    }
                 }
 
                 ui.label(&self.status);
@@ -306,7 +619,8 @@ impl eframe::App for ZoomzoopApp {
                             .selected_text(selected_label)
                             .show_ui(ui, |ui| {
                                 for w in &self.windows {
-                                    let label = format!("{} — {}", truncate(&w.title, 40), w.app_name);
+                                    let label =
+                                        format!("{} — {}", truncate(&w.title, 40), w.app_name);
                                     ui.selectable_value(
                                         &mut self.settings.selected_window,
                                         Some(w.id),
@@ -316,6 +630,34 @@ impl eframe::App for ZoomzoopApp {
                             });
                     }
                 }
+            }
+
+            ui.add_space(12.0);
+            ui.heading("Audio");
+            let mic_label = self.mic_label();
+            egui::ComboBox::from_label("Microphone")
+                .selected_text(mic_label)
+                .show_ui(ui, |ui| {
+                    let is_default = self.settings.selected_mic.is_none();
+                    if ui
+                        .selectable_label(is_default, "System default")
+                        .clicked()
+                    {
+                        self.settings.selected_mic = None;
+                    }
+                    for mic in &self.mics {
+                        let selected =
+                            self.settings.selected_mic.as_deref() == Some(mic.name.as_str());
+                        if ui.selectable_label(selected, &mic.name).clicked() {
+                            self.settings.selected_mic = Some(mic.name.clone());
+                        }
+                    }
+                });
+            if self.mic_meter.is_none() {
+                ui.colored_label(
+                    Color32::from_rgb(220, 140, 60),
+                    "Mic meter unavailable — check microphone permission.",
+                );
             }
 
             ui.add_space(12.0);
@@ -338,13 +680,32 @@ impl eframe::App for ZoomzoopApp {
                     {
                         self.settings.save_folder = folder;
                         let _ = self.settings.ensure_save_folder();
-                        let _ = self.settings.save();
                     }
                 }
             });
 
             ui.add_space(12.0);
             ui.heading("Webcam bubble");
+            let cam_label = self.camera_label();
+            let cam_choices: Vec<(u32, String)> = self
+                .cameras
+                .iter()
+                .map(|c| (c.index, c.name.clone()))
+                .collect();
+            let current_cam = self.wanted_camera_index();
+            egui::ComboBox::from_label("Camera")
+                .selected_text(cam_label)
+                .show_ui(ui, |ui| {
+                    if cam_choices.is_empty() {
+                        ui.label("No cameras found");
+                    }
+                    for (index, name) in &cam_choices {
+                        let selected = current_cam == *index;
+                        if ui.selectable_label(selected, name).clicked() {
+                            self.settings.selected_camera = Some(*index);
+                        }
+                    }
+                });
             ui.checkbox(&mut self.settings.show_bubble, "Show bubble");
             ui.checkbox(&mut self.settings.mirror_webcam, "Mirror webcam");
             ui.checkbox(&mut self.settings.flip_vertical, "Flip vertical");
@@ -353,7 +714,8 @@ impl eframe::App for ZoomzoopApp {
                 egui::Slider::new(&mut self.settings.ring.diameter, 80.0..=360.0).text("Size"),
             );
             ui.add(
-                egui::Slider::new(&mut self.settings.ring.thickness, 2.0..=24.0).text("Ring thickness"),
+                egui::Slider::new(&mut self.settings.ring.thickness, 2.0..=24.0)
+                    .text("Ring thickness"),
             );
 
             ui.horizontal(|ui| {
@@ -368,22 +730,20 @@ impl eframe::App for ZoomzoopApp {
                 }
             });
 
-            if !self.cameras.is_empty() {
-                ui.label(format!("Cameras: {}", self.cameras.join(", ")));
-            }
-
-            ui.add_space(16.0);
-            if ui.button("Save settings").clicked() {
-                if let Err(err) = self.settings.save() {
-                    self.error = Some(format!("Could not save settings: {err:#}"));
-                } else {
-                    self.status = "Settings saved".into();
-                }
-            }
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new("Settings save automatically")
+                    .small()
+                    .color(Color32::from_rgb(140, 140, 140)),
+            );
         });
+
+        self.autosave_settings_if_changed();
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.countdown_ends_at = None;
+        self.mic_meter = None;
         if let Some(rec) = self.recorder.take() {
             rec.request_stop();
             rec.join();

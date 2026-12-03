@@ -53,7 +53,7 @@ pub enum CaptureMode {
     Window,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RingSettings {
     pub diameter: f32,
     pub thickness: f32,
@@ -70,7 +70,7 @@ impl Default for RingSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     pub quality: Quality,
     pub capture_mode: CaptureMode,
@@ -83,6 +83,12 @@ pub struct Settings {
     pub show_bubble: bool,
     pub selected_display: usize,
     pub selected_window: Option<u32>,
+    /// Preferred microphone name (`None` = system default).
+    #[serde(default)]
+    pub selected_mic: Option<String>,
+    /// Preferred webcam device index (`None` = first available).
+    #[serde(default)]
+    pub selected_camera: Option<u32>,
     /// Bubble position on the virtual desktop (top-left of bubble window).
     pub bubble_pos: [f32; 2],
 }
@@ -99,6 +105,8 @@ impl Default for Settings {
             show_bubble: true,
             selected_display: 0,
             selected_window: None,
+            selected_mic: None,
+            selected_camera: None,
             bubble_pos: [80.0, 80.0],
         }
     }

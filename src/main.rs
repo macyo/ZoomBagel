@@ -12,10 +12,13 @@ use eframe::egui;
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
+        // Request an alpha-capable GL config so the webcam bubble viewport can
+        // actually be transparent (secondary viewports reuse this config).
         viewport: egui::ViewportBuilder::default()
             .with_title("Zoomzoop")
             .with_inner_size([440.0, 720.0])
-            .with_min_inner_size([380.0, 560.0]),
+            .with_min_inner_size([380.0, 560.0])
+            .with_transparent(true),
         ..Default::default()
     };
 
