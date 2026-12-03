@@ -1,5 +1,6 @@
 use crate::capture::audio::{SharedAudioLevels, METER_BARS};
 use crate::capture::camera::SharedCameraFrame;
+#[cfg(target_os = "macos")]
 use crate::capture::screen::DisplayInfo;
 use crate::record::compose::render_bubble_preview;
 use crate::settings::RingSettings;
@@ -15,11 +16,17 @@ pub const BUBBLE_TITLE: &str = "Zoomzoop Camera";
 pub const MAIN_TITLE: &str = "Zoomzoop";
 pub const COUNTDOWN_TITLE: &str = "Zoomzoop Countdown";
 pub const HUD_HEIGHT: f32 = 52.0;
+/// Windows layered-window color key — painted in “empty” bubble pixels so they
+/// disappear. Avoid using this exact RGB for ring/button colors.
+#[cfg(windows)]
+const WIN_COLOR_KEY: [u8; 3] = [255, 0, 255];
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BubbleHudState {
     pub recording: bool,
     pub counting_down: bool,
+    /// Seconds left in countdown (shown on the bubble on Windows; Mac uses overlay).
+    pub countdown_secs: u32,
     pub elapsed: Duration,
 }
 
@@ -34,6 +41,7 @@ fn bubble_viewport_id() -> ViewportId {
     ViewportId::from_hash_of("zoomzoop_webcam_bubble")
 }
 
+#[cfg(target_os = "macos")]
 fn countdown_viewport_id() -> ViewportId {
     ViewportId::from_hash_of("zoomzoop_countdown")
 }
@@ -86,12 +94,12 @@ pub fn show_bubble_viewport(
     let size_changed = LAST_SIZE.swap(size_packed, Ordering::Relaxed) != size_packed;
     let first = !INIT_DONE.swap(true, Ordering::Relaxed);
 
-    // Native StartDrag keeps moving smooth; stay transparent so corners don't
-    // show as a grey rectangle around the circle.
+    // macOS: transparent GL. Windows: color-key magenta (see WIN_COLOR_KEY) so the
+    // HUD strip / circle corners vanish without a second transparent viewport.
     let mut builder = ViewportBuilder::default()
         .with_title(BUBBLE_TITLE)
         .with_decorations(false)
-        .with_transparent(true)
+        .with_transparent(cfg!(target_os = "macos"))
         .with_always_on_top()
         .with_resizable(false)
         .with_taskbar(false);
@@ -112,8 +120,13 @@ pub fn show_bubble_viewport(
     };
 
     ctx.show_viewport_immediate(id, builder, |ctx, _class| {
+        #[cfg(windows)]
+        let panel_fill =
+            Color32::from_rgb(WIN_COLOR_KEY[0], WIN_COLOR_KEY[1], WIN_COLOR_KEY[2]);
+        #[cfg(not(windows))]
+        let panel_fill = Color32::TRANSPARENT;
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(Color32::TRANSPARENT))
+            .frame(egui::Frame::NONE.fill(panel_fill))
             .show(ctx, |ui| {
                 let image_size = Vec2::splat(diameter);
                 let diameter_px = diameter.round() as u32;
@@ -159,6 +172,11 @@ pub fn show_bubble_viewport(
                     Id::new("zoomzoop_bubble_drag"),
                     Sense::click_and_drag(),
                 );
+
+                // Countdown lives inside the webcam circle (both platforms).
+                if hud.counting_down && !*dragging {
+                    paint_countdown_in_circle(ui, response.rect, hud.countdown_secs.max(1));
+                }
 
                 if response.drag_started() {
                     *dragging = true;
@@ -258,6 +276,9 @@ pub fn show_bubble_viewport(
         if !*dragging && (first || size_changed) {
             maybe_apply_native_bubble_chrome(window_size);
         }
+        // Re-assert color key every frame — winit can clear WS_EX_LAYERED on resize.
+        #[cfg(windows)]
+        apply_bubble_color_key(BUBBLE_TITLE);
     });
 
     actions
@@ -269,6 +290,13 @@ fn draw_drag_placeholder(ui: &egui::Ui, rect: egui::Rect, ring: &RingSettings) {
     let center = rect.center();
     let outer_r = (rect.width().min(rect.height()) * 0.5) - 0.5;
     let thickness = ring.thickness.clamp(3.0, outer_r * 0.3);
+    // Match Windows color-key fill outside the circle while dragging.
+    #[cfg(windows)]
+    painter.rect_filled(
+        rect,
+        0.0,
+        Color32::from_rgb(WIN_COLOR_KEY[0], WIN_COLOR_KEY[1], WIN_COLOR_KEY[2]),
+    );
     let fill = Color32::from_rgba_unmultiplied(52, 52, 56, 200);
     let stroke = Color32::from_rgb(170, 170, 175);
 
@@ -306,7 +334,32 @@ fn rounded_icon_button(ui: &mut egui::Ui, icon: &str, size: [f32; 2]) -> egui::R
     )
 }
 
-/// Tiny 4-bar white oscillator — presence indicator, not a full waveform.
+fn paint_countdown_in_circle(ui: &egui::Ui, rect: egui::Rect, secs: u32) {
+    let painter = ui.painter_at(rect);
+    let center = rect.center();
+    let r = rect.width().min(rect.height()) * 0.5;
+    // Soft dim so the digit reads over any background.
+    painter.circle_filled(center, r, Color32::from_rgba_unmultiplied(0, 0, 0, 140));
+    let font = egui::FontId::proportional((r * 0.9).clamp(48.0, 120.0));
+    let text = secs.to_string();
+    // Soft shadow then bright digit.
+    painter.text(
+        center + Vec2::new(2.0, 2.0),
+        egui::Align2::CENTER_CENTER,
+        &text,
+        font.clone(),
+        Color32::from_black_alpha(160),
+    );
+    painter.text(
+        center,
+        egui::Align2::CENTER_CENTER,
+        &text,
+        font,
+        Color32::WHITE,
+    );
+}
+
+/// Tiny 4-bar oscillator — Zoomzoop green so it stays visible on light desks.
 fn draw_audio_oscillator(ui: &mut egui::Ui, levels: &[f32; METER_BARS]) {
     const BARS: usize = 4;
     let size = Vec2::new(26.0, 32.0);
@@ -328,6 +381,8 @@ fn draw_audio_oscillator(ui: &mut egui::Ui, levels: &[f32; METER_BARS]) {
     let max_h = rect.height() - 2.0;
     let total_w = BARS as f32 * bar_w + (BARS as f32 - 1.0) * gap;
     let origin_x = rect.center().x - total_w * 0.5;
+    // Brand green — readable on white walls / bright monitors.
+    let bar_color = Color32::from_rgb(40, 180, 110);
     for (i, &level) in bars.iter().enumerate() {
         // Stronger vertical travel so quiet→loud clearly reads as bars rising.
         let boosted = (level.clamp(0.0, 1.0).powf(0.65)).clamp(0.0, 1.0);
@@ -337,13 +392,13 @@ fn draw_audio_oscillator(ui: &mut egui::Ui, levels: &[f32; METER_BARS]) {
         painter.rect_filled(
             egui::Rect::from_min_size(Pos2::new(x, y), Vec2::new(bar_w, h)),
             1.0,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 235),
+            bar_color,
         );
     }
 }
 
-/// Full-screen countdown overlay (number only).
-/// Mouse events pass through so the bubble's Record/Cancel/Stop pill stays clickable.
+/// Full-display countdown overlay (macOS). Windows expands the main window instead.
+#[cfg(target_os = "macos")]
 pub fn show_countdown_viewport(
     ctx: &Context,
     display: Option<&DisplayInfo>,
@@ -364,20 +419,36 @@ pub fn show_countdown_viewport(
         None => (Pos2::ZERO, Vec2::new(1280.0, 800.0)),
     };
 
-    let builder = ViewportBuilder::default()
+    // Only push geometry when the target display changes (avoids winit churn).
+    static LAST_GEOM: AtomicU32 = AtomicU32::new(0);
+    let geom_key = ((size.x as u32) ^ (size.y as u32).rotate_left(8))
+        .wrapping_add((pos.x as i32 as u32).wrapping_mul(31));
+    let geom_changed = LAST_GEOM.swap(geom_key, Ordering::Relaxed) != geom_key;
+
+    let mut builder = ViewportBuilder::default()
         .with_title(COUNTDOWN_TITLE)
         .with_decorations(false)
-        .with_transparent(true)
         .with_always_on_top()
         .with_mouse_passthrough(true)
         .with_resizable(false)
-        .with_taskbar(false)
-        .with_inner_size(size)
-        .with_position(pos);
+        .with_taskbar(false);
+    // Transparent only on macOS. Windows stays opaque.
+    if cfg!(target_os = "macos") {
+        builder = builder.with_transparent(true);
+    }
+    if geom_changed {
+        builder = builder.with_inner_size(size).with_position(pos);
+    }
+
+    let dim = if cfg!(windows) {
+        Color32::from_rgb(12, 12, 14)
+    } else {
+        Color32::from_rgba_unmultiplied(0, 0, 0, 120)
+    };
 
     ctx.show_viewport_immediate(id, builder, |ctx, _class| {
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(Color32::from_rgba_unmultiplied(0, 0, 0, 120)))
+            .frame(egui::Frame::NONE.fill(dim))
             .show(ctx, |ui| {
                 ui.centered_and_justified(|ui| {
                     ui.label(
@@ -389,7 +460,8 @@ pub fn show_countdown_viewport(
                 });
             });
 
-        maybe_exclude_window(COUNTDOWN_TITLE);
+        #[cfg(any(windows, target_os = "macos"))]
+        exclude_window_from_capture(COUNTDOWN_TITLE);
         ctx.request_repaint();
     });
 }
@@ -405,7 +477,8 @@ fn maybe_apply_native_bubble_chrome(window_size: Vec2) {
     if !APPLIED.load(Ordering::Relaxed) || size_changed {
         #[cfg(windows)]
         {
-            apply_bubble_window_region(BUBBLE_TITLE, w, h);
+            let _ = (w, h);
+            apply_bubble_color_key(BUBBLE_TITLE);
             exclude_window_from_capture(BUBBLE_TITLE);
             exclude_window_from_capture(MAIN_TITLE);
         }
@@ -417,11 +490,6 @@ fn maybe_apply_native_bubble_chrome(window_size: Vec2) {
         }
         APPLIED.store(true, Ordering::Relaxed);
     }
-}
-
-fn maybe_exclude_window(title: &str) {
-    #[cfg(any(windows, target_os = "macos"))]
-    exclude_window_from_capture(title);
 }
 
 /// Re-apply capture exclusion for Zoomzoop UI windows (call while recording).
@@ -524,6 +592,8 @@ pub fn set_settings_window_session_hidden(hidden: bool) {
     }
     #[cfg(windows)]
     {
+        // Do NOT call ShowWindow here — fighting egui/winit visibility creates
+        // duplicate HWNDs and can cascade into an endless window chain on DWM.
         let _ = hidden;
         exclude_window_from_capture(MAIN_TITLE);
     }
@@ -540,48 +610,39 @@ fn find_window_by_title(title: &str) -> isize {
     unsafe { FindWindowW(std::ptr::null(), title_wide.as_ptr()) }
 }
 
-/// Circle on top + HUD rectangle below (hides square corners around the camera).
+/// Make magenta “empty” pixels invisible via WS_EX_LAYERED + color key.
 #[cfg(windows)]
-fn apply_bubble_window_region(title: &str, width: u32, height: u32) {
+fn apply_bubble_color_key(title: &str) {
     #[link(name = "user32")]
     extern "system" {
+        fn GetWindowLongW(hwnd: isize, index: i32) -> i32;
+        fn SetWindowLongW(hwnd: isize, index: i32, value: i32) -> i32;
         fn SetWindowRgn(hwnd: isize, hrgn: isize, redraw: i32) -> i32;
+        fn SetLayeredWindowAttributes(
+            hwnd: isize,
+            color_ref: u32,
+            alpha: u8,
+            flags: u32,
+        ) -> i32;
     }
 
-    #[link(name = "gdi32")]
-    extern "system" {
-        fn CreateEllipticRgn(x1: i32, y1: i32, x2: i32, y2: i32) -> isize;
-        fn CreateRectRgn(x1: i32, y1: i32, x2: i32, y2: i32) -> isize;
-        fn CombineRgn(dest: isize, src1: isize, src2: isize, mode: i32) -> i32;
-        fn DeleteObject(obj: isize) -> i32;
-    }
-
-    const RGN_OR: i32 = 2;
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_LAYERED: i32 = 0x0008_0000;
+    const LWA_COLORKEY: u32 = 0x0000_0001;
 
     let hwnd = find_window_by_title(title);
-    if hwnd == 0 || width == 0 || height == 0 {
+    if hwnd == 0 {
         return;
     }
-
-    let diameter = width.min(height.saturating_sub(HUD_HEIGHT as u32)) as i32;
-    let w = width as i32;
-    let h = height as i32;
+    let key = WIN_COLOR_KEY;
+    let color_ref =
+        key[0] as u32 | ((key[1] as u32) << 8) | ((key[2] as u32) << 16);
     unsafe {
-        let circle = CreateEllipticRgn(0, 0, diameter, diameter);
-        let hud = CreateRectRgn(0, diameter, w, h);
-        if circle == 0 || hud == 0 {
-            if circle != 0 {
-                let _ = DeleteObject(circle);
-            }
-            if hud != 0 {
-                let _ = DeleteObject(hud);
-            }
-            return;
-        }
-        let _ = CombineRgn(circle, circle, hud, RGN_OR);
-        let _ = DeleteObject(hud);
-        // On success Windows owns the combined region.
-        let _ = SetWindowRgn(hwnd, circle, 1);
+        // Drop any old circular region so the HUD strip is part of the window again.
+        let _ = SetWindowRgn(hwnd, 0, 1);
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED);
+        let _ = SetLayeredWindowAttributes(hwnd, color_ref, 0, LWA_COLORKEY);
     }
 }
 

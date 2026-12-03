@@ -11,14 +11,19 @@ use app::ZoomzoopApp;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
+    // macOS: transparent root GL so the bubble corners are true alpha.
+    // Windows: keep the root opaque — transparent + multi-viewport caused an
+    // endless DWM window cascade on some machines.
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Zoomzoop")
+        .with_inner_size([440.0, 720.0])
+        .with_min_inner_size([380.0, 560.0]);
+    if cfg!(target_os = "macos") {
+        viewport = viewport.with_transparent(true);
+    }
+
     let options = eframe::NativeOptions {
-        // Request an alpha-capable GL config so the webcam bubble viewport can
-        // actually be transparent (secondary viewports reuse this config).
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Zoomzoop")
-            .with_inner_size([440.0, 720.0])
-            .with_min_inner_size([380.0, 560.0])
-            .with_transparent(true),
+        viewport,
         ..Default::default()
     };
 

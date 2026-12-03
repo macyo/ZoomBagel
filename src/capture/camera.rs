@@ -19,6 +19,7 @@ pub struct CameraDeviceInfo {
 pub struct CameraHandle {
     stop: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
+    #[allow(dead_code)]
     pub frame: SharedCameraFrame,
     pub index: u32,
 }

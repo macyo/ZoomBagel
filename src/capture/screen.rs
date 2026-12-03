@@ -1,8 +1,12 @@
 use anyhow::{anyhow, Context, Result};
 use image::RgbaImage;
+#[cfg(target_os = "macos")]
 use std::sync::mpsc::{self, Receiver};
+#[cfg(target_os = "macos")]
 use std::sync::{Arc, Mutex};
+#[cfg(target_os = "macos")]
 use std::thread::{self, JoinHandle};
+#[cfg(target_os = "macos")]
 use std::time::Duration;
 
 #[derive(Debug, Clone)]

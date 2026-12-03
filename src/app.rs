@@ -1,8 +1,10 @@
 use crate::bubble::{
     apply_opaque_settings_window_chrome, exclude_app_windows_from_capture,
-    set_settings_window_session_hidden, show_bubble_viewport, show_countdown_viewport,
-    surface_own_windows_for_exclusion, BubbleHudState,
+    set_settings_window_session_hidden, show_bubble_viewport, surface_own_windows_for_exclusion,
+    BubbleHudState,
 };
+#[cfg(target_os = "macos")]
+use crate::bubble::show_countdown_viewport;
 use crate::capture::audio::{
     default_input_device_name, empty_audio_levels, list_input_devices, AudioDeviceInfo, MicMeter,
     SharedAudioLevels,
@@ -364,8 +366,17 @@ impl ZoomzoopApp {
         self.status = "Ready".into();
     }
 
+    fn cancel_countdown_ui(&mut self, ctx: &egui::Context) {
+        self.cancel_countdown();
+        #[cfg(target_os = "macos")]
+        show_countdown_viewport(ctx, None, 0, false);
+        #[cfg(windows)]
+        let _ = ctx;
+    }
+
     fn poll_countdown(&mut self, ctx: &egui::Context) {
         let Some(ends_at) = self.countdown_ends_at else {
+            #[cfg(target_os = "macos")]
             show_countdown_viewport(ctx, None, 0, false);
             return;
         };
@@ -373,15 +384,28 @@ impl ZoomzoopApp {
         let remaining = ends_at.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             self.countdown_ends_at = None;
+            #[cfg(target_os = "macos")]
             show_countdown_viewport(ctx, None, 0, false);
             self.start_recording_now();
             return;
         }
 
         let secs = remaining.as_secs_f32().ceil() as u32;
+        // macOS: optional fullscreen overlay. Windows: countdown lives on the
+        // bubble Cancel button only (no extra / resized windows).
+        #[cfg(target_os = "macos")]
         show_countdown_viewport(ctx, self.countdown_display(), secs.max(1), true);
+        #[cfg(windows)]
+        let _ = self.countdown_display();
         self.status = format!("Starting in {secs}…");
         ctx.request_repaint();
+    }
+
+    fn countdown_secs_left(&self) -> u32 {
+        self.countdown_ends_at
+            .map(|ends| ends.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u32)
+            .unwrap_or(0)
+            .max(if self.is_counting_down() { 1 } else { 0 })
     }
 
     fn mic_label(&self) -> String {
@@ -396,9 +420,13 @@ impl ZoomzoopApp {
 
 impl eframe::App for ZoomzoopApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        // Shared across all viewports. Keep alpha 0 so the circular bubble's
-        // corners stay see-through; the main UI still covers itself with panels.
-        egui::Rgba::TRANSPARENT.to_array()
+        if cfg!(target_os = "macos") {
+            // Shared across viewports on Mac so the bubble corners stay clear.
+            egui::Rgba::TRANSPARENT.to_array()
+        } else {
+            // Opaque root on Windows — avoids DWM transparent-window cascades.
+            [0.10, 0.10, 0.11, 1.0]
+        }
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -408,13 +436,21 @@ impl eframe::App for ZoomzoopApp {
         self.ensure_camera();
 
         let session_active = self.is_recording() || self.is_counting_down();
-        // Keep Zoomzoop UI windows out of captures (legacy CG + DXGI paths).
         if session_active {
             exclude_app_windows_from_capture();
-            // Re-assert every frame — egui/winit can order the root back in.
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            set_settings_window_session_hidden(true);
-            self.settings_window_hidden = true;
+            // macOS: hide settings so it can't ghost into ScreenCaptureKit.
+            // Windows: do NOT Visible(false) the root — that + secondary viewports
+            // caused endless window spawning; exclusion affinity is enough.
+            #[cfg(target_os = "macos")]
+            if !self.settings_window_hidden {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                set_settings_window_session_hidden(true);
+                self.settings_window_hidden = true;
+            }
+            #[cfg(windows)]
+            {
+                exclude_app_windows_from_capture();
+            }
         } else if self.settings_window_hidden {
             self.settings_window_hidden = false;
             set_settings_window_session_hidden(false);
@@ -423,8 +459,6 @@ impl eframe::App for ZoomzoopApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             apply_opaque_settings_window_chrome();
         } else {
-            // Keep settings opaque even though the GL config is alpha-capable
-            // for the bubble — transparent settings wash into CG captures.
             apply_opaque_settings_window_chrome();
         }
 
@@ -441,6 +475,7 @@ impl eframe::App for ZoomzoopApp {
         let hud = BubbleHudState {
             recording: self.is_recording(),
             counting_down: self.is_counting_down(),
+            countdown_secs: self.countdown_secs_left(),
             elapsed: self
                 .recorder
                 .as_ref()
@@ -465,7 +500,7 @@ impl eframe::App for ZoomzoopApp {
         }
         if actions.stop {
             if self.is_counting_down() {
-                self.cancel_countdown();
+                self.cancel_countdown_ui(ctx);
             } else {
                 self.stop_recording();
             }
@@ -484,15 +519,16 @@ impl eframe::App for ZoomzoopApp {
 
         // Re-check after bubble/HUD actions — countdown may have just started.
         let session_active = self.is_recording() || self.is_counting_down();
-        // Do not paint the settings root while a session is active — driving
-        // CentralPanel here lets eframe re-show the transparent GL window and
-        // produces the settings "ghost" in captures.
-        if session_active {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            set_settings_window_session_hidden(true);
-            self.settings_window_hidden = true;
+        // macOS: skip painting settings while hidden so the transparent GL root
+        // doesn't reappear as a capture ghost.
+        // Windows: keep painting normally (root stays visible + excluded).
+        if session_active && cfg!(target_os = "macos") {
+            exclude_app_windows_from_capture();
             self.autosave_settings_if_changed();
             return;
+        }
+        if session_active {
+            exclude_app_windows_from_capture();
         }
 
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -533,7 +569,7 @@ impl eframe::App for ZoomzoopApp {
                         )
                         .clicked()
                     {
-                        self.cancel_countdown();
+                        self.cancel_countdown_ui(ctx);
                     }
                 } else {
                     if ui

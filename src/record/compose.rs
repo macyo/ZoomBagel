@@ -97,7 +97,14 @@ pub fn render_bubble_preview(
     let cx = outer_r;
     let cy = outer_r;
 
-    let mut pixels = vec![egui::Color32::TRANSPARENT; size * size];
+    // Outside the circle: transparent on macOS; magenta color-key on Windows so
+    // layered-window keying can punch out square corners without a black box.
+    let outside = if cfg!(windows) {
+        egui::Color32::from_rgb(255, 0, 255)
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let mut pixels = vec![outside; size * size];
 
     for y in 0..size {
         for x in 0..size {
