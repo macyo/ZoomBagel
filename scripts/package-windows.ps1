@@ -24,5 +24,5 @@ if (-not (Test-Path $Staged)) {
     Write-Error "Staged FFmpeg missing after package: $Staged"
 }
 
-Write-Host "Artifacts under .\dist — not Authenticode-signed. See docs\SIGNING.md."
+Write-Host "Artifacts under .\dist - not Authenticode-signed. See docs\SIGNING.md."
 Write-Host "Bundled FFmpeg was staged at $Staged (NSIS embeds packaging/bundle under the install root)."

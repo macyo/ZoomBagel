@@ -77,19 +77,20 @@ if [ -x /usr/bin/make ]; then MAKE_BIN=/usr/bin/make; fi
 if [ -f ffbuild/config.mak ] || [ -f config.mak ]; then
   "`$MAKE_BIN" distclean || true
 fi
+# Prefer the MSYS2 MinGW toolchain (avoid a stray C:\mingw64 on GHA PATH).
+export PATH="/c/msys64/mingw64/bin:/mingw64/bin:/usr/bin:`$PATH"
 ./configure \
   --prefix='$PrefixMsys' \
+  --disable-everything \
+  --disable-autodetect \
   --disable-gpl \
   --disable-nonfree \
   --disable-version3 \
-  --disable-autodetect \
   --disable-doc \
   --disable-htmlpages \
   --disable-manpages \
   --disable-podpages \
   --disable-txtpages \
-  --disable-ffplay \
-  --disable-ffprobe \
   --disable-network \
   --disable-debug \
   --enable-ffmpeg \
@@ -107,7 +108,8 @@ fi
   --enable-filter=scale,setpts,aresample,anull,null,format \
   --enable-parser=h264,aac \
   --enable-bsf=aac_adtstoasc,extract_extradata
-"`$MAKE_BIN" -j`$(nproc 2>/dev/null || echo 4)
+# Serial archive on Windows avoids truncated object paths in parallel `ar`.
+"`$MAKE_BIN" -j2
 "`$MAKE_BIN" install
 "@
 
