@@ -3,15 +3,13 @@ use crate::bubble::{
     set_settings_window_session_hidden, show_bubble_viewport, surface_own_windows_for_exclusion,
     BubbleHudState,
 };
-#[cfg(target_os = "macos")]
-use crate::bubble::show_countdown_viewport;
 use crate::capture::audio::{
     default_input_device_name, empty_audio_levels, list_input_devices, AudioDeviceInfo, MicMeter,
     SharedAudioLevels,
 };
 use crate::capture::camera::{list_cameras, CameraDeviceInfo, CameraHandle, SharedCameraFrame};
 use crate::capture::screen::{list_displays, list_windows, CaptureTarget, DisplayInfo, WindowInfo};
-use crate::record::ffmpeg::which_ffmpeg;
+use crate::record::ffmpeg::{ffmpeg_path, missing_ffmpeg_message};
 use crate::record::pipeline::{RecordConfig, RecordState, Recorder, SharedBubblePos};
 use crate::settings::{CaptureMode, Quality, Settings};
 use eframe::egui::{self, Color32, RichText};
@@ -22,7 +20,7 @@ const COUNTDOWN_SECS: u64 = 5;
 
 pub struct ZoomBagelApp {
     settings: Settings,
-    /// Last persisted snapshot � used to auto-save when anything changes.
+    /// Last persisted snapshot — used to auto-save when anything changes.
     settings_saved: Settings,
     displays: Vec<DisplayInfo>,
     windows: Vec<WindowInfo>,
@@ -67,17 +65,15 @@ impl ZoomBagelApp {
         let displays = list_displays().unwrap_or_default();
         let windows = list_windows().unwrap_or_default();
         let mics = list_input_devices().unwrap_or_default();
-        let ffmpeg_ok = which_ffmpeg().is_some();
+        let ffmpeg_ok = ffmpeg_path().is_some();
 
         let mut status = String::from("Ready");
         let mut error = None;
         if !ffmpeg_ok {
-            error = Some(
-                "FFmpeg not found on PATH. Install FFmpeg, then restart the terminal.".into(),
-            );
-            status = "Missing FFmpeg".into();
+            error = Some(missing_ffmpeg_message().into());
+            status = "Incomplete installation".into();
         } else if camera.is_none() {
-            status = "Camera unavailable � you can still record screen-only".into();
+            status = "Camera unavailable  you can still record screen-only".into();
         }
 
         let bubble_pos_live = Arc::new(Mutex::new(settings.bubble_pos));
@@ -112,7 +108,7 @@ impl ZoomBagelApp {
     }
 
     fn autosave_settings_if_changed(&mut self) {
-        // Skip while dragging the bubble � position updates every frame.
+        // Skip while dragging the bubble  position updates every frame.
         if self.bubble_dragging {
             return;
         }
@@ -214,17 +210,19 @@ impl ZoomBagelApp {
         self.countdown_ends_at.is_some()
     }
 
-    fn countdown_display(&self) -> Option<&DisplayInfo> {
-        if self.settings.capture_mode == CaptureMode::FullScreen {
-            self.displays.get(self.settings.selected_display)
+    fn countdown_secs_remaining(&self) -> Option<u32> {
+        let ends_at = self.countdown_ends_at?;
+        let remaining = ends_at.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            None
         } else {
-            self.displays.first()
+            Some(remaining.as_secs_f32().ceil() as u32)
         }
     }
 
     fn begin_countdown(&mut self) {
         if !self.ffmpeg_ok {
-            self.error = Some("Cannot record without FFmpeg on PATH.".into());
+            self.error = Some(missing_ffmpeg_message().into());
             return;
         }
         if self.is_recording() || self.is_counting_down() {
@@ -237,14 +235,14 @@ impl ZoomBagelApp {
             return;
         }
         self.error = None;
-        self.status = format!("Starting in {COUNTDOWN_SECS}�");
+        self.status = format!("Starting in {COUNTDOWN_SECS}...");
         self.countdown_ends_at =
             Some(Instant::now() + Duration::from_secs(COUNTDOWN_SECS));
     }
 
     fn start_recording_now(&mut self) {
         if !self.ffmpeg_ok {
-            self.error = Some("Cannot record without FFmpeg on PATH.".into());
+            self.error = Some(missing_ffmpeg_message().into());
             return;
         }
         if self.is_recording() {
@@ -310,7 +308,7 @@ impl ZoomBagelApp {
         self.pending_restart = false;
         if let Some(rec) = &self.recorder {
             rec.request_stop();
-            self.status = "Finalizing�".into();
+            self.status = "Finalizing...".into();
         }
     }
 
@@ -318,7 +316,7 @@ impl ZoomBagelApp {
         if let Some(rec) = &self.recorder {
             self.pending_restart = true;
             rec.request_discard();
-            self.status = "Restarting�".into();
+            self.status = "Restarting".into();
             return;
         }
         self.pending_restart = false;
@@ -353,7 +351,7 @@ impl ZoomBagelApp {
             }
             RecordState::Finalizing => {
                 if !self.pending_restart {
-                    self.status = "Finalizing�".into();
+                    self.status = "Finalizing...".into();
                 }
             }
             RecordState::Recording => {}
@@ -366,46 +364,25 @@ impl ZoomBagelApp {
         self.status = "Ready".into();
     }
 
-    fn cancel_countdown_ui(&mut self, ctx: &egui::Context) {
+    fn cancel_countdown_ui(&mut self, _ctx: &egui::Context) {
         self.cancel_countdown();
-        #[cfg(target_os = "macos")]
-        show_countdown_viewport(ctx, None, 0, false);
-        #[cfg(windows)]
-        let _ = ctx;
     }
 
     fn poll_countdown(&mut self, ctx: &egui::Context) {
         let Some(ends_at) = self.countdown_ends_at else {
-            #[cfg(target_os = "macos")]
-            show_countdown_viewport(ctx, None, 0, false);
             return;
         };
 
         let remaining = ends_at.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             self.countdown_ends_at = None;
-            #[cfg(target_os = "macos")]
-            show_countdown_viewport(ctx, None, 0, false);
             self.start_recording_now();
             return;
         }
 
         let secs = remaining.as_secs_f32().ceil() as u32;
-        // macOS: optional fullscreen overlay. Windows: countdown lives on the
-        // bubble Cancel button only (no extra / resized windows).
-        #[cfg(target_os = "macos")]
-        show_countdown_viewport(ctx, self.countdown_display(), secs.max(1), true);
-        #[cfg(windows)]
-        let _ = self.countdown_display();
-        self.status = format!("Starting in {secs}�");
+        self.status = format!("Starting in {secs}...");
         ctx.request_repaint();
-    }
-
-    fn countdown_secs_left(&self) -> u32 {
-        self.countdown_ends_at
-            .map(|ends| ends.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u32)
-            .unwrap_or(0)
-            .max(if self.is_counting_down() { 1 } else { 0 })
     }
 
     fn mic_label(&self) -> String {
@@ -424,7 +401,7 @@ impl eframe::App for ZoomBagelApp {
             // Shared across viewports on Mac so the bubble corners stay clear.
             egui::Rgba::TRANSPARENT.to_array()
         } else {
-            // Opaque root on Windows � avoids DWM transparent-window cascades.
+            // Opaque root on Windows — avoids DWM transparent-window cascades.
             [0.10, 0.10, 0.11, 1.0]
         }
     }
@@ -436,10 +413,11 @@ impl eframe::App for ZoomBagelApp {
         self.ensure_camera();
 
         let session_active = self.is_recording() || self.is_counting_down();
+        // Keep ZoomBagel UI windows out of captures (legacy CG + DXGI paths).
         if session_active {
             exclude_app_windows_from_capture();
             // macOS: hide settings so it can't ghost into ScreenCaptureKit.
-            // Windows: do NOT Visible(false) the root � that + secondary viewports
+            // Windows: do NOT Visible(false) the root — that + secondary viewports
             // caused endless window spawning; exclusion affinity is enough.
             #[cfg(target_os = "macos")]
             if !self.settings_window_hidden {
@@ -475,7 +453,7 @@ impl eframe::App for ZoomBagelApp {
         let hud = BubbleHudState {
             recording: self.is_recording(),
             counting_down: self.is_counting_down(),
-            countdown_secs: self.countdown_secs_left(),
+            countdown_secs: self.countdown_secs_remaining(),
             elapsed: self
                 .recorder
                 .as_ref()
@@ -483,6 +461,8 @@ impl eframe::App for ZoomBagelApp {
                 .unwrap_or_default(),
         };
 
+        let bubble_visible =
+            self.settings.show_bubble || self.is_counting_down() || self.is_recording();
         let actions = show_bubble_viewport(
             ctx,
             &self.camera_frames,
@@ -490,7 +470,7 @@ impl eframe::App for ZoomBagelApp {
             self.settings.mirror_webcam,
             self.settings.flip_vertical,
             &mut self.settings.bubble_pos,
-            self.settings.show_bubble,
+            bubble_visible,
             &mut self.bubble_dragging,
             hud,
             &self.audio_levels,
@@ -517,7 +497,7 @@ impl eframe::App for ZoomBagelApp {
             }
         }
 
-        // Re-check after bubble/HUD actions � countdown may have just started.
+        // Re-check after bubble/HUD actions  countdown may have just started.
         let session_active = self.is_recording() || self.is_counting_down();
         // macOS: skip painting settings while hidden so the transparent GL root
         // doesn't reappear as a capture ghost.
@@ -635,7 +615,7 @@ impl eframe::App for ZoomBagelApp {
                                     ui.selectable_value(
                                         &mut self.settings.selected_display,
                                         d.index,
-                                        format!("{} ({}�{})", d.name, d.width, d.height),
+                                        format!("{} ({}{})", d.name, d.width, d.height),
                                     );
                                 }
                             });
@@ -656,7 +636,7 @@ impl eframe::App for ZoomBagelApp {
                             .show_ui(ui, |ui| {
                                 for w in &self.windows {
                                     let label =
-                                        format!("{} � {}", truncate(&w.title, 40), w.app_name);
+                                        format!("{}  {}", truncate(&w.title, 40), w.app_name);
                                     ui.selectable_value(
                                         &mut self.settings.selected_window,
                                         Some(w.id),
@@ -692,7 +672,7 @@ impl eframe::App for ZoomBagelApp {
             if self.mic_meter.is_none() {
                 ui.colored_label(
                     Color32::from_rgb(220, 140, 60),
-                    "Mic meter unavailable � check microphone permission.",
+                    "Mic meter unavailable  check microphone permission.",
                 );
             }
 
@@ -709,7 +689,7 @@ impl eframe::App for ZoomBagelApp {
             ui.horizontal(|ui| {
                 ui.label("Save folder:");
                 ui.monospace(self.settings.save_folder.display().to_string());
-                if ui.button("Browse�").clicked() {
+                if ui.button("Browse").clicked() {
                     if let Some(folder) = rfd::FileDialog::new()
                         .set_directory(&self.settings.save_folder)
                         .pick_folder()
@@ -794,7 +774,7 @@ impl eframe::App for ZoomBagelApp {
 fn truncate(s: &str, max: usize) -> String {
     let mut t: String = s.chars().take(max).collect();
     if s.chars().count() > max {
-        t.push('�');
+        t.push('…');
     }
     t
 }

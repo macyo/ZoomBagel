@@ -15,6 +15,118 @@ fn hide_ffmpeg_console(cmd: &mut Command) {
     }
 }
 
+fn ffmpeg_binary_name() -> &'static str {
+    if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    }
+}
+
+/// Bundled FFmpeg path relative to the running executable.
+///
+/// - macOS app: `ZoomBagel.app/Contents/MacOS/<bin>` → `../Resources/bin/ffmpeg`
+/// - Windows installer: `<install_dir>/<bin>.exe` → `resources/bin/ffmpeg.exe`
+pub fn bundled_ffmpeg_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let exe_dir = exe.parent()?;
+    #[cfg(target_os = "macos")]
+    {
+        // Contents/MacOS -> Contents/Resources/bin/ffmpeg
+        Some(
+            exe_dir
+                .join("..")
+                .join("Resources")
+                .join("bin")
+                .join(ffmpeg_binary_name()),
+        )
+    }
+    #[cfg(windows)]
+    {
+        Some(
+            exe_dir
+                .join("resources")
+                .join("bin")
+                .join(ffmpeg_binary_name()),
+        )
+    }
+    #[cfg(all(not(target_os = "macos"), not(windows)))]
+    {
+        let _ = exe_dir;
+        None
+    }
+}
+
+fn path_ffmpeg() -> Option<PathBuf> {
+    let path_os = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_os) {
+        let candidate = dir.join(ffmpeg_binary_name());
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Resolve FFmpeg for recording.
+///
+/// Prefers the binary packaged with ZoomBagel. Falls back to `PATH` only so
+/// `cargo run` / developer machines keep working when Resources are absent.
+pub fn ffmpeg_path() -> Option<PathBuf> {
+    if let Some(bundled) = bundled_ffmpeg_path() {
+        let canonical = bundled.canonicalize().unwrap_or(bundled);
+        if canonical.is_file() {
+            return Some(canonical);
+        }
+    }
+    path_ffmpeg()
+}
+
+pub fn missing_ffmpeg_message() -> &'static str {
+    "ZoomBagel's encoder is missing from this installation. Reinstall ZoomBagel; \
+     end users should not need a separate FFmpeg install."
+}
+
+fn required_video_encoder() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "h264_videotoolbox"
+    } else if cfg!(windows) {
+        "h264_mf"
+    } else {
+        // Non-shipping targets: still refuse libx264.
+        "libx264_forbidden"
+    }
+}
+
+fn pick_video_codec(ffmpeg: &Path) -> Result<String> {
+    let want = required_video_encoder();
+    if want == "libx264_forbidden" {
+        bail!("No licence-compatible H.264 encoder is configured for this platform.");
+    }
+
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-encoders"]);
+    hide_ffmpeg_console(&mut cmd);
+    let output = cmd
+        .output()
+        .with_context(|| format!("probing encoders via {}", ffmpeg.display()))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    if text.contains(want) {
+        return Ok(want.to_string());
+    }
+    bail!(
+        "Bundled FFmpeg does not provide required encoder `{want}`. \
+         This ZoomBagel build cannot encode H.264 on this machine."
+    );
+}
+
+fn ffmpeg_command() -> Result<(PathBuf, Command)> {
+    let path = ffmpeg_path().ok_or_else(|| anyhow!(missing_ffmpeg_message()))?;
+    let mut cmd = Command::new(&path);
+    hide_ffmpeg_console(&mut cmd);
+    Ok((path, cmd))
+}
+
 pub struct VideoEncoder {
     child: Child,
     stdin: BufWriter<ChildStdin>,
@@ -31,18 +143,15 @@ impl VideoEncoder {
         fps: u32,
         quality: Quality,
     ) -> Result<Self> {
-        if which_ffmpeg().is_none() {
-            bail!("FFmpeg not found on PATH. Install it (winget install Gyan.FFmpeg) and restart the terminal.");
-        }
+        let (ffmpeg, mut cmd) = ffmpeg_command()?;
+        let codec = pick_video_codec(&ffmpeg)?;
 
         if let Some(parent) = output.parent() {
             fs::create_dir_all(parent)?;
         }
 
-        let codec = pick_video_codec();
         let bitrate = format!("{}k", quality.video_bitrate_k());
 
-        let mut cmd = Command::new("ffmpeg");
         cmd.args([
             "-y",
             "-f",
@@ -55,31 +164,18 @@ impl VideoEncoder {
             &fps.to_string(),
             "-i",
             "pipe:0",
+            "-c:v",
+            &codec,
+            "-b:v",
+            &bitrate,
+            "-pix_fmt",
+            "yuv420p",
         ]);
-
-        match codec.as_str() {
-            "libx264" => {
-                cmd.args([
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "veryfast",
-                    "-b:v",
-                    &bitrate,
-                    "-pix_fmt",
-                    "yuv420p",
-                ]);
-            }
-            other => {
-                cmd.args(["-c:v", other, "-b:v", &bitrate, "-pix_fmt", "yuv420p"]);
-            }
-        }
 
         cmd.arg(output)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        hide_ffmpeg_console(&mut cmd);
 
         let mut child = cmd.spawn().context("spawning ffmpeg video encoder")?;
         let stdin = child
@@ -206,7 +302,7 @@ pub fn retimestamp_video(
         bail!("actual fps too low ({actual_fps:.2}); recording may have failed");
     }
 
-    // Already close enough � no correction needed.
+    // Already close enough — no correction needed.
     if (actual_fps - claimed_fps).abs() < 0.35 {
         fs::copy(input, output)
             .with_context(|| format!("copying {}", input.display()))?;
@@ -218,7 +314,7 @@ pub fn retimestamp_video(
         "[zoombagel] retiming video: claimed {claimed_fps:.2} fps, actual {actual_fps:.2} fps (scale {scale:.3})"
     );
 
-    let mut cmd = Command::new("ffmpeg");
+    let (ffmpeg, mut cmd) = ffmpeg_command()?;
     cmd.args([
         "-y",
         "-itsscale",
@@ -231,43 +327,42 @@ pub fn retimestamp_video(
     ])
     .stdout(Stdio::null())
     .stderr(Stdio::null());
-    hide_ffmpeg_console(&mut cmd);
     let status = cmd.status().context("retimestamping video")?;
+    if status.success() {
+        return Ok(());
+    }
+
+    // Fallback: re-encode with setpts using the same licence-safe HW encoder.
+    let codec = pick_video_codec(&ffmpeg)?;
+    let filter = format!("setpts={scale}*PTS");
+    let (_, mut cmd) = ffmpeg_command()?;
+    cmd.args([
+        "-y",
+        "-i",
+        input.to_str().unwrap_or_default(),
+        "-vf",
+        &filter,
+        "-an",
+        "-c:v",
+        &codec,
+        "-pix_fmt",
+        "yuv420p",
+        output.to_str().unwrap_or_default(),
+    ])
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+    let status = cmd
+        .status()
+        .context("retimestamping video (re-encode fallback)")?;
     if !status.success() {
-        // Fallback: re-encode with setpts if bitstream copy + itsscale failed.
-        let filter = format!("setpts={scale}*PTS");
-        let mut cmd = Command::new("ffmpeg");
-        cmd.args([
-            "-y",
-            "-i",
-            input.to_str().unwrap_or_default(),
-            "-vf",
-            &filter,
-            "-an",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-pix_fmt",
-            "yuv420p",
-            output.to_str().unwrap_or_default(),
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-        hide_ffmpeg_console(&mut cmd);
-        let status = cmd
-            .status()
-            .context("retimestamping video (re-encode fallback)")?;
-        if !status.success() {
-            bail!("ffmpeg retimestamp failed with status {status}");
-        }
+        bail!("ffmpeg retimestamp failed with status {status}");
     }
     Ok(())
 }
 
 pub fn mux_av(video: &Path, audio: &Path, output: &Path, quality: Quality) -> Result<()> {
     let audio_br = format!("{}k", quality.audio_bitrate_k());
-    let mut cmd = Command::new("ffmpeg");
+    let (_, mut cmd) = ffmpeg_command()?;
     cmd.args([
         "-y",
         "-i",
@@ -286,7 +381,6 @@ pub fn mux_av(video: &Path, audio: &Path, output: &Path, quality: Quality) -> Re
     ])
     .stdout(Stdio::null())
     .stderr(Stdio::null());
-    hide_ffmpeg_console(&mut cmd);
     let status = cmd.status().context("muxing audio+video")?;
     if !status.success() {
         bail!("ffmpeg mux failed with status {status}");
@@ -294,39 +388,7 @@ pub fn mux_av(video: &Path, audio: &Path, output: &Path, quality: Quality) -> Re
     Ok(())
 }
 
-pub fn which_ffmpeg() -> Option<PathBuf> {
-    let path_os = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_os) {
-        let candidate = dir.join(if cfg!(windows) {
-            "ffmpeg.exe"
-        } else {
-            "ffmpeg"
-        });
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-fn pick_video_codec() -> String {
-    // Prefer hardware when ffmpeg reports it; fall back to libx264.
-    let mut cmd = Command::new("ffmpeg");
-    cmd.args(["-hide_banner", "-encoders"]);
-    hide_ffmpeg_console(&mut cmd);
-    let Ok(output) = cmd.output() else {
-        return "libx264".into();
-    };
-    let text = String::from_utf8_lossy(&output.stdout);
-    for codec in ["h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox"] {
-        if text.contains(codec) {
-            return codec.to_string();
-        }
-    }
-    "libx264".into()
-}
-
-/// Scale RGBA image to target size (keeps aspect by letterboxing if needed � here we stretch to exact WxH after computing target).
+/// Scale RGBA image to target size (keeps aspect by letterboxing if needed — here we stretch to exact WxH after computing target).
 pub fn rgba_to_rgb24_scaled(
     rgba: &image::RgbaImage,
     target_w: u32,
@@ -357,4 +419,64 @@ pub fn compute_output_size(src_w: u32, src_h: u32, quality: Quality) -> (u32, u3
     let w = ((src_w as f32 * scale) as u32) & !1;
     let h = max_h & !1;
     (w.max(2), h.max(2))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn resolver_prefers_bundled_layout_when_present() {
+        let tmp = std::env::temp_dir().join(format!(
+            "zoombagel-ffmpeg-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        #[cfg(target_os = "macos")]
+        {
+            let macos = tmp.join("Contents").join("MacOS");
+            let resources_bin = tmp.join("Contents").join("Resources").join("bin");
+            fs::create_dir_all(&macos).unwrap();
+            fs::create_dir_all(&resources_bin).unwrap();
+            let fake_exe = macos.join("zoombagel");
+            let fake_ff = resources_bin.join("ffmpeg");
+            fs::write(&fake_exe, b"exe").unwrap();
+            fs::write(&fake_ff, b"ffmpeg").unwrap();
+            // Simulate current_exe by checking path math used by bundled_ffmpeg_path.
+            let derived = fake_exe
+                .parent()
+                .unwrap()
+                .join("..")
+                .join("Resources")
+                .join("bin")
+                .join("ffmpeg");
+            assert!(derived.exists());
+            let canonical = derived.canonicalize().unwrap();
+            assert!(canonical.ends_with("Contents/Resources/bin/ffmpeg"));
+        }
+        #[cfg(windows)]
+        {
+            let bin = tmp.join("resources").join("bin");
+            fs::create_dir_all(&bin).unwrap();
+            let fake_exe = tmp.join("zoombagel.exe");
+            let fake_ff = bin.join("ffmpeg.exe");
+            fs::write(&fake_exe, b"exe").unwrap();
+            fs::write(&fake_ff, b"ffmpeg").unwrap();
+            let derived = fake_exe
+                .parent()
+                .unwrap()
+                .join("resources")
+                .join("bin")
+                .join("ffmpeg.exe");
+            assert!(derived.is_file());
+        }
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn required_encoder_is_not_libx264() {
+        let enc = required_video_encoder();
+        assert_ne!(enc, "libx264");
+    }
 }

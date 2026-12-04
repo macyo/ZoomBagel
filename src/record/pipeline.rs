@@ -38,7 +38,7 @@ pub struct RecordConfig {
     pub fps: u32,
     pub settings: Settings,
     pub camera_frames: SharedCameraFrame,
-    /// Live bubble position � updated when the user drags during recording.
+    /// Live bubble position — updated when the user drags during recording.
     pub bubble_pos: SharedBubblePos,
 }
 

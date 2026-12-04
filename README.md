@@ -1,84 +1,84 @@
 # ZoomBagel
 
-Cross-platform Loom-style screen recorder: capture your screen or a window, overlay a circular webcam bubble with a customizable ring, and export an H.264 MP4 with microphone audio.
+> Project status and release constraints: see [PROJECT-BRIEF.md](PROJECT-BRIEF.md).
 
-## What you get
+**ZoomBagel** is a free, local-first screen recorder with a circular webcam bubble. Capture your screen or a window, overlay a draggable webcam preview, and export an H.264 MP4 with microphone audio — on your machine, without an account or cloud upload from the app.
 
-- Circular, draggable webcam preview with ring color / thickness / size controls
-- Full screen or single-window capture
+Source: [github.com/macyo/ZoomBagel](https://github.com/macyo/ZoomBagel)
+
+## Features
+
+- Circular, draggable webcam preview (ring color / thickness / size)
+- Full-screen or single-window capture
 - Webcam burned into the exported video
 - Microphone audio in the MP4
 - Low / Medium / High quality presets
-- Choose a save folder (defaults to `Videos/ZoomBagel` on Windows, `Movies/ZoomBagel` on macOS)
+- Save folder picker (defaults to `Movies/ZoomBagel` on macOS, `Videos/ZoomBagel` on Windows)
+
+## Local-first
+
+ZoomBagel records and encodes on your computer. The application does not require a ZoomBagel account and does not upload recordings to a ZoomBagel service. OS permission prompts (camera, microphone, screen recording) are expected and documented in [docs/SECURITY-AND-PRIVACY.md](docs/SECURITY-AND-PRIVACY.md).
 
 ## Prerequisites
 
-### 1. Rust
+### Rust
 
-Install from [rustup.rs](https://rustup.rs) (Windows installer: `rustup-init.exe`), or:
+Install from [rustup.rs](https://rustup.rs).
 
-```powershell
-winget install --id Rustlang.Rustup -e
+### FFmpeg (bundled in packages; PATH fallback for developers)
+
+Release packages ship a pinned **LGPL** FFmpeg build (tag `n7.1.1`) under app resources. Encoding uses OS hardware encoders only:
+
+| Platform | Video | Audio |
+|----------|-------|-------|
+| macOS | `h264_videotoolbox` | `aac` |
+| Windows | `h264_mf` | `aac` |
+
+**No `libx264`.** See [docs/FFMPEG-DISTRIBUTION.md](docs/FFMPEG-DISTRIBUTION.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+When running from source (`cargo run`) without a packaged Resources tree, ZoomBagel falls back to `ffmpeg` on your `PATH` so local development still works:
+
+```bash
+# macOS (Homebrew) — developers only
+brew install ffmpeg
 ```
 
-Close and reopen your terminal, then verify:
-
 ```powershell
-rustc --version
-cargo --version
-```
-
-### 2. FFmpeg
-
-ZoomBagel shells out to FFmpeg for H.264 + AAC encoding.
-
-```powershell
+# Windows (winget) — developers only
 winget install --id Gyan.FFmpeg -e
 ```
 
-Verify:
+To produce the vendored binary used by packaging:
 
-```powershell
-ffmpeg -version
+```bash
+./scripts/build-ffmpeg-macos.sh   # or .\scripts\build-ffmpeg-windows.ps1
 ```
 
-### 3. Windows build tools
+### Platform notes
 
-Some native crates need a C++ linker. Install **Visual Studio Build Tools** with the **Desktop development with C++** workload:
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`). Grant camera, microphone, and screen-recording permission when prompted.
+- **Windows:** MSVC Build Tools for native crates; see `run.ps1`. Grant camera and microphone privacy access.
 
-```powershell
-winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+## Build from source
+
+```bash
+git clone https://github.com/macyo/ZoomBagel.git
+cd ZoomBagel
+cargo run --release
 ```
 
-### 4. Permissions
-
-On first run, allow **camera** and **microphone** access for the terminal / ZoomBagel in Windows Privacy settings.
-
-## Build and run
-
-From PowerShell in this folder (sets up the MSVC linker env automatically):
+Windows PowerShell helper:
 
 ```powershell
 .\run.ps1
 ```
 
-Or manually after opening a **x64 Native Tools** / Developer prompt:
+## Versioning and releases
 
-```powershell
-cargo run --release
-```
-
-Debug builds work too (`cargo run`) but release is much smoother for capture.
-
-## Codec defaults
-
-| Quality | Video              | Audio        |
-|---------|--------------------|--------------|
-| Low     | H.264 ~2.5 Mbps    | AAC 96 kbps  |
-| Medium  | H.264 ~6 Mbps      | AAC 160 kbps |
-| High    | H.264 ~12 Mbps     | AAC 192 kbps |
-
-Container is always **MP4**. FFmpeg uses a hardware encoder when available (`h264_nvenc`, `h264_qsv`, `h264_amf`, or `h264_videotoolbox` on Mac), otherwise `libx264`.
+- Package version lives in `Cargo.toml` (currently **0.1.0**).
+- Public builds are intended to be cut from Git tags such as `v0.1.0`.
+- Maintainer checklist: [docs/RELEASING.md](docs/RELEASING.md).
+- Signing / notarization status: [docs/SIGNING.md](docs/SIGNING.md) (credentials are **not** configured in CI yet; packages are **not Developer ID signed or notarized** — macOS may display a security warning; any ad-hoc signature is not a public trust signature).
 
 ## Project layout
 
@@ -88,29 +88,16 @@ src/
   app.rs               Control panel UI
   bubble.rs            Webcam bubble viewport
   settings.rs          Persisted prefs + quality presets
-  capture/
-    screen.rs          Screen / window capture (xcap)
-    camera.rs          Webcam (nokhwa)
-    audio.rs           Microphone (cpal)
-  record/
-    pipeline.rs        Recording orchestration
-    compose.rs         Circular webcam + ring compositing
-    ffmpeg.rs          FFmpeg encode process
+  capture/             Screen, camera, microphone
+  record/              Pipeline, compose, FFmpeg encode
+docs/                  Releasing, security, signing
+scripts/               Packaging helpers
 ```
-
-## macOS notes
-
-```bash
-git clone https://github.com/macyo/ZoomBagel.git
-cd ZoomBagel
-xcode-select --install
-brew install rustup ffmpeg
-rustup-init   # then restart the terminal
-cargo run --release
-```
-
-Grant camera, microphone, and screen-recording permissions when prompted.
 
 ## License
 
-MIT
+[MIT](LICENSE)
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).

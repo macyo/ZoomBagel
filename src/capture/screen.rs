@@ -101,6 +101,8 @@ impl MacDisplayStream {
         // Caller must surface ZoomBagel windows on the *main* thread before this
         // so ScreenCaptureKit's excludes_own_windows can see them. Do not touch
         // NSWindow from this record-thread path (AppKit will trap).
+        crate::capture::macos_capture::ensure_screen_capture_access()?;
+
         let monitors = xcap::Monitor::all().context("listing monitors")?;
         let m = monitors
             .get(index)
@@ -116,10 +118,20 @@ impl MacDisplayStream {
 
         let (recorder, rx) = m
             .video_recorder_with_options(options)
-            .map_err(|e| anyhow!("ScreenCaptureKit recorder: {e}"))?;
-        recorder
-            .start()
-            .map_err(|e| anyhow!("starting ScreenCaptureKit: {e}"))?;
+            .map_err(|e| {
+                anyhow!(
+                    "ScreenCaptureKit recorder: {e}\n\n\
+                     If you already enabled Screen Recording, remove ZoomBagel from \
+                     System Settings → Privacy & Security → Screen & System Audio Recording, \
+                     enable it again, then retry (rebuilds often need a fresh grant)."
+                )
+            })?;
+        recorder.start().map_err(|e| {
+            anyhow!(
+                "starting ScreenCaptureKit: {e}\n\n\
+                 Toggle Screen Recording for ZoomBagel off/on in System Settings, then retry."
+            )
+        })?;
 
         let latest = Arc::new(Mutex::new(None));
         let latest_c = Arc::clone(&latest);

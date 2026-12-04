@@ -81,6 +81,9 @@ extern "C" {
     fn CGImageGetDataProvider(image: CgImageRef) -> CgDataProviderRef;
     fn CGDataProviderCopyData(provider: CgDataProviderRef) -> CfDataRef;
     fn CGImageRelease(image: CgImageRef);
+    // macOS 10.15+ — prompt / probe Screen Recording (TCC).
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -97,6 +100,28 @@ extern "C" {
 struct OwnWindow {
     id: CgWindowId,
     bounds: CgRect,
+}
+
+/// Ensure Screen Recording TCC is granted before ScreenCaptureKit starts.
+///
+/// Ad-hoc / rebuilt apps often keep a stale toggle in System Settings while the
+/// new binary's code directory hash is still denied — hence the explicit
+/// preflight + request and a clear recovery message.
+pub fn ensure_screen_capture_access() -> Result<()> {
+    let granted = unsafe { CGPreflightScreenCaptureAccess() };
+    if granted {
+        return Ok(());
+    }
+    let _ = unsafe { CGRequestScreenCaptureAccess() };
+    if unsafe { CGPreflightScreenCaptureAccess() } {
+        return Ok(());
+    }
+    Err(anyhow!(
+        "Screen Recording permission is not granted for this ZoomBagel build.\n\n\
+         Open System Settings → Privacy & Security → Screen & System Audio Recording,\n\
+         remove ZoomBagel if listed, then enable it again and retry.\n\n\
+         (Rebuilds can invalidate a previous grant until you toggle it.)"
+    ))
 }
 
 /// Capture a display by active-display list index, omitting ZoomBagel windows.

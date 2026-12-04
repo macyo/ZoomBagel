@@ -1,7 +1,5 @@
 use crate::capture::audio::{SharedAudioLevels, METER_BARS};
 use crate::capture::camera::SharedCameraFrame;
-#[cfg(target_os = "macos")]
-use crate::capture::screen::DisplayInfo;
 use crate::record::compose::render_bubble_preview;
 use crate::settings::RingSettings;
 use egui::{
@@ -14,7 +12,6 @@ use std::time::Duration;
 
 pub const BUBBLE_TITLE: &str = "ZoomBagel Camera";
 pub const MAIN_TITLE: &str = "ZoomBagel";
-pub const COUNTDOWN_TITLE: &str = "ZoomBagel Countdown";
 pub const HUD_HEIGHT: f32 = 52.0;
 /// Windows layered-window color key - painted in "empty" bubble pixels so they
 /// disappear. Avoid using this exact RGB for ring/button colors.
@@ -25,8 +22,8 @@ const WIN_COLOR_KEY: [u8; 3] = [255, 0, 255];
 pub struct BubbleHudState {
     pub recording: bool,
     pub counting_down: bool,
-    /// Seconds left in countdown (shown on the bubble on Windows; Mac uses overlay).
-    pub countdown_secs: u32,
+    /// Seconds remaining when `counting_down` (drawn inside the webcam circle).
+    pub countdown_secs: Option<u32>,
     pub elapsed: Duration,
 }
 
@@ -39,11 +36,6 @@ pub struct BubbleHudActions {
 
 fn bubble_viewport_id() -> ViewportId {
     ViewportId::from_hash_of("zoombagel_webcam_bubble")
-}
-
-#[cfg(target_os = "macos")]
-fn countdown_viewport_id() -> ViewportId {
-    ViewportId::from_hash_of("zoombagel_countdown")
 }
 
 struct BubblePaintCache {
@@ -173,9 +165,10 @@ pub fn show_bubble_viewport(
                     Sense::click_and_drag(),
                 );
 
-                // Countdown lives inside the webcam circle (both platforms).
-                if hud.counting_down && !*dragging {
-                    paint_countdown_in_circle(ui, response.rect, hud.countdown_secs.max(1));
+                if let Some(secs) = hud.countdown_secs.filter(|_| hud.counting_down) {
+                    if !*dragging {
+                        paint_countdown_in_circle(ui, response.rect, secs);
+                    }
                 }
 
                 if response.drag_started() {
@@ -230,7 +223,7 @@ pub fn show_bubble_viewport(
 
                                 draw_audio_oscillator(ui, &levels_snapshot);
 
-                                if rounded_icon_button(ui, "?", ICON)
+                                if rounded_icon_button(ui, "↻", ICON)
                                     .on_hover_text("Restart")
                                     .clicked()
                                 {
@@ -397,74 +390,6 @@ fn draw_audio_oscillator(ui: &mut egui::Ui, levels: &[f32; METER_BARS]) {
     }
 }
 
-/// Full-display countdown overlay (macOS). Windows expands the main window instead.
-#[cfg(target_os = "macos")]
-pub fn show_countdown_viewport(
-    ctx: &Context,
-    display: Option<&DisplayInfo>,
-    remaining: u32,
-    visible: bool,
-) {
-    let id = countdown_viewport_id();
-    if !visible {
-        ctx.send_viewport_cmd_to(id, ViewportCommand::Visible(false));
-        return;
-    }
-
-    let (pos, size) = match display {
-        Some(d) => (
-            Pos2::new(d.x as f32, d.y as f32),
-            Vec2::new(d.width as f32, d.height as f32),
-        ),
-        None => (Pos2::ZERO, Vec2::new(1280.0, 800.0)),
-    };
-
-    // Only push geometry when the target display changes (avoids winit churn).
-    static LAST_GEOM: AtomicU32 = AtomicU32::new(0);
-    let geom_key = ((size.x as u32) ^ (size.y as u32).rotate_left(8))
-        .wrapping_add((pos.x as i32 as u32).wrapping_mul(31));
-    let geom_changed = LAST_GEOM.swap(geom_key, Ordering::Relaxed) != geom_key;
-
-    let mut builder = ViewportBuilder::default()
-        .with_title(COUNTDOWN_TITLE)
-        .with_decorations(false)
-        .with_always_on_top()
-        .with_mouse_passthrough(true)
-        .with_resizable(false)
-        .with_taskbar(false);
-    // Transparent only on macOS. Windows stays opaque.
-    if cfg!(target_os = "macos") {
-        builder = builder.with_transparent(true);
-    }
-    if geom_changed {
-        builder = builder.with_inner_size(size).with_position(pos);
-    }
-
-    let dim = if cfg!(windows) {
-        Color32::from_rgb(12, 12, 14)
-    } else {
-        Color32::from_rgba_unmultiplied(0, 0, 0, 120)
-    };
-
-    ctx.show_viewport_immediate(id, builder, |ctx, _class| {
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(dim))
-            .show(ctx, |ui| {
-                ui.centered_and_justified(|ui| {
-                    ui.label(
-                        RichText::new(remaining.max(1).to_string())
-                            .size(180.0)
-                            .strong()
-                            .color(Color32::WHITE),
-                    );
-                });
-            });
-
-        #[cfg(any(windows, target_os = "macos"))]
-        exclude_window_from_capture(COUNTDOWN_TITLE);
-        ctx.request_repaint();
-    });
-}
 
 fn maybe_apply_native_bubble_chrome(window_size: Vec2) {
     static APPLIED: AtomicBool = AtomicBool::new(false);
@@ -498,7 +423,6 @@ pub fn exclude_app_windows_from_capture() {
     {
         exclude_window_from_capture(MAIN_TITLE);
         exclude_window_from_capture(BUBBLE_TITLE);
-        exclude_window_from_capture(COUNTDOWN_TITLE);
     }
 }
 
@@ -510,7 +434,7 @@ pub fn surface_own_windows_for_exclusion() {
     use objc::{msg_send, sel, sel_impl};
 
     unsafe {
-        for title in [MAIN_TITLE, BUBBLE_TITLE, COUNTDOWN_TITLE] {
+        for title in [MAIN_TITLE, BUBBLE_TITLE] {
             let Some(window) = find_ns_window_by_title(title) else {
                 continue;
             };
