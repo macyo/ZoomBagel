@@ -65,7 +65,7 @@ impl Default for RingSettings {
         Self {
             diameter: 180.0,
             thickness: 6.0,
-            color: [80, 200, 120],
+            color: [140, 90, 220],
         }
     }
 }
@@ -144,7 +144,7 @@ impl Settings {
     pub fn next_output_path(&self) -> Result<PathBuf> {
         self.ensure_save_folder()?;
         let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
-        Ok(self.save_folder.join(format!("zoomzoop-{stamp}.mp4")))
+        Ok(self.save_folder.join(format!("zoomberry-{stamp}.mp4")))
     }
 }
 
@@ -163,29 +163,29 @@ pub fn settings_path() -> PathBuf {
 
 fn dirs_config() -> PathBuf {
     if let Some(base) = std::env::var_os("APPDATA") {
-        return PathBuf::from(base).join("Zoomzoop");
+        return PathBuf::from(base).join("ZoomBerry");
     }
     if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home).join(".config").join("zoomzoop");
+        return PathBuf::from(home).join(".config").join("zoomberry");
     }
-    PathBuf::from(".").join("zoomzoop-config")
+    PathBuf::from(".").join("zoomberry-config")
 }
 
 pub fn default_save_folder() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
         if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join("Movies").join("Zoomzoop");
+            return PathBuf::from(home).join("Movies").join("ZoomBerry");
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
         if let Some(profile) = std::env::var_os("USERPROFILE") {
-            return PathBuf::from(profile).join("Videos").join("Zoomzoop");
+            return PathBuf::from(profile).join("Videos").join("ZoomBerry");
         }
         if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join("Videos").join("Zoomzoop");
+            return PathBuf::from(home).join("Videos").join("ZoomBerry");
         }
     }
-    PathBuf::from(".").join("ZoomzoopRecordings")
+    PathBuf::from(".").join("ZoomBerryRecordings")
 }

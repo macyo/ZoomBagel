@@ -46,7 +46,7 @@ impl MicMeter {
             SampleFormat::F32 => device.build_input_stream(
                 &config,
                 move |data: &[f32], _| push_meter_levels(&levels_c, &running_c, data),
-                |err| eprintln!("[zoomzoop] mic meter error: {err}"),
+                |err| eprintln!("[zoomberry] mic meter error: {err}"),
                 None,
             )?,
             SampleFormat::I16 => device.build_input_stream(
@@ -58,7 +58,7 @@ impl MicMeter {
                         .collect();
                     push_meter_levels(&levels_c, &running_c, &samples);
                 },
-                |err| eprintln!("[zoomzoop] mic meter error: {err}"),
+                |err| eprintln!("[zoomberry] mic meter error: {err}"),
                 None,
             )?,
             SampleFormat::U16 => device.build_input_stream(
@@ -70,7 +70,7 @@ impl MicMeter {
                         .collect();
                     push_meter_levels(&levels_c, &running_c, &samples);
                 },
-                |err| eprintln!("[zoomzoop] mic meter error: {err}"),
+                |err| eprintln!("[zoomberry] mic meter error: {err}"),
                 None,
             )?,
             other => return Err(anyhow!("unsupported mic sample format: {other:?}")),
@@ -201,7 +201,7 @@ fn build_f32_stream(
     tx: Sender<Vec<f32>>,
     running: Arc<AtomicBool>,
 ) -> Result<Stream> {
-    let err_fn = |err| eprintln!("[zoomzoop] mic stream error: {err}");
+    let err_fn = |err| eprintln!("[zoomberry] mic stream error: {err}");
     let stream = device.build_input_stream(
         config,
         move |data: &[f32], _| {
@@ -222,7 +222,7 @@ fn build_i16_stream(
     tx: Sender<Vec<f32>>,
     running: Arc<AtomicBool>,
 ) -> Result<Stream> {
-    let err_fn = |err| eprintln!("[zoomzoop] mic stream error: {err}");
+    let err_fn = |err| eprintln!("[zoomberry] mic stream error: {err}");
     let stream = device.build_input_stream(
         config,
         move |data: &[i16], _| {
@@ -248,7 +248,7 @@ fn build_u16_stream(
     tx: Sender<Vec<f32>>,
     running: Arc<AtomicBool>,
 ) -> Result<Stream> {
-    let err_fn = |err| eprintln!("[zoomzoop] mic stream error: {err}");
+    let err_fn = |err| eprintln!("[zoomberry] mic stream error: {err}");
     let stream = device.build_input_stream(
         config,
         move |data: &[u16], _| {

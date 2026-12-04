@@ -7,7 +7,7 @@ mod capture;
 mod record;
 mod settings;
 
-use app::ZoomzoopApp;
+use app::ZoomBerryApp;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
@@ -15,7 +15,7 @@ fn main() -> eframe::Result<()> {
         // Request an alpha-capable GL config so the webcam bubble viewport can
         // actually be transparent (secondary viewports reuse this config).
         viewport: egui::ViewportBuilder::default()
-            .with_title("Zoomzoop")
+            .with_title("ZoomBerry")
             .with_inner_size([440.0, 720.0])
             .with_min_inner_size([380.0, 560.0])
             .with_transparent(true),
@@ -23,8 +23,8 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "Zoomzoop",
+        "ZoomBerry",
         options,
-        Box::new(|cc| Ok(Box::new(ZoomzoopApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(ZoomBerryApp::new(cc)))),
     )
 }

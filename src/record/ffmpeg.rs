@@ -215,7 +215,7 @@ pub fn retimestamp_video(
 
     let scale = claimed_fps / actual_fps;
     eprintln!(
-        "[zoomzoop] retiming video: claimed {claimed_fps:.2} fps, actual {actual_fps:.2} fps (scale {scale:.3})"
+        "[zoomberry] retiming video: claimed {claimed_fps:.2} fps, actual {actual_fps:.2} fps (scale {scale:.3})"
     );
 
     let mut cmd = Command::new("ffmpeg");
