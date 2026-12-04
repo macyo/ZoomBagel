@@ -64,10 +64,18 @@ $SrcMsys = To-MsysPath $SrcDir
 $PrefixMsys = To-MsysPath $Prefix
 $BuildMsys = To-MsysPath $BuildDir
 
+# Out-of-tree builds under mixed MinGW/MSYS `make` can write `/d/...` SRC_PATH
+# lines that MinGW make cannot open. Build in-tree with the MINGW64 shell.
 $ConfigureScript = @"
 set -euo pipefail
-cd '$BuildMsys'
-'$SrcMsys/configure' \
+export MSYSTEM=MINGW64
+export PATH="/mingw64/bin:/usr/bin:`$PATH"
+cd '$SrcMsys'
+# Fresh in-tree configure (ignore prior config leftovers).
+if [ -f ffbuild/config.mak ] || [ -f config.mak ]; then
+  /usr/bin/make distclean || true
+fi
+./configure \
   --prefix='$PrefixMsys' \
   --disable-gpl \
   --disable-nonfree \
@@ -97,13 +105,21 @@ cd '$BuildMsys'
   --enable-filter=scale,setpts,aresample,anull,null,format \
   --enable-parser=h264,aac \
   --enable-bsf=aac_adtstoasc,extract_extradata
-make -j`$(nproc 2>/dev/null || echo 4)
-make install
+/usr/bin/make -j`$(nproc 2>/dev/null || echo 4)
+/usr/bin/make install
 "@
 
 $TmpSh = Join-Path $BuildDir "build.sh"
 [IO.File]::WriteAllText($TmpSh, ($ConfigureScript -replace "`r`n","`n"), [Text.UTF8Encoding]::new($false))
-& bash $TmpSh
+
+$MsysShell = "C:\msys64\msys2_shell.cmd"
+$TmpShMsys = To-MsysPath $TmpSh
+if (Test-Path $MsysShell) {
+    & $MsysShell -mingw64 -defterm -no-start -here -c $TmpShMsys
+} else {
+    $env:MSYSTEM = "MINGW64"
+    & bash $TmpSh
+}
 if ($LASTEXITCODE -ne 0) { Write-Error "FFmpeg build failed" }
 
 $Built = Join-Path $Prefix "bin\ffmpeg.exe"
