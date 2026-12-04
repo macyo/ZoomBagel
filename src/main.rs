@@ -7,7 +7,7 @@ mod capture;
 mod record;
 mod settings;
 
-use app::ZoomBerryApp;
+use app::ZoomBagelApp;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
@@ -15,7 +15,7 @@ fn main() -> eframe::Result<()> {
     // Windows: keep the root opaque - transparent + multi-viewport caused an
     // endless DWM window cascade on some machines.
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("ZoomBerry")
+        .with_title("ZoomBagel")
         .with_inner_size([440.0, 720.0])
         .with_min_inner_size([380.0, 560.0]);
     if cfg!(target_os = "macos") {
@@ -28,8 +28,8 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "ZoomBerry",
+        "ZoomBagel",
         options,
-        Box::new(|cc| Ok(Box::new(ZoomBerryApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(ZoomBagelApp::new(cc)))),
     )
 }

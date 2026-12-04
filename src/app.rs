@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 const COUNTDOWN_SECS: u64 = 5;
 
-pub struct ZoomBerryApp {
+pub struct ZoomBagelApp {
     settings: Settings,
     /// Last persisted snapshot � used to auto-save when anything changes.
     settings_saved: Settings,
@@ -45,7 +45,7 @@ pub struct ZoomBerryApp {
     error: Option<String>,
 }
 
-impl ZoomBerryApp {
+impl ZoomBagelApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         let settings = Settings::load();
         let _ = settings.ensure_save_folder();
@@ -59,7 +59,7 @@ impl ZoomBerryApp {
         let camera = match CameraHandle::start(cam_index, Some(Arc::clone(&camera_frames))) {
             Ok(handle) => Some(handle),
             Err(err) => {
-                eprintln!("[zoomberry] camera start failed: {err:#}");
+                eprintln!("[zoombagel] camera start failed: {err:#}");
                 None
             }
         };
@@ -152,7 +152,7 @@ impl ZoomBerryApp {
                 self.mic_meter = Some(meter);
             }
             Err(err) => {
-                eprintln!("[zoomberry] mic meter unavailable: {err:#}");
+                eprintln!("[zoombagel] mic meter unavailable: {err:#}");
                 self.audio_levels = empty_audio_levels();
             }
         }
@@ -188,7 +188,7 @@ impl ZoomBerryApp {
                 }
             }
             Err(err) => {
-                eprintln!("[zoomberry] camera start failed: {err:#}");
+                eprintln!("[zoombagel] camera start failed: {err:#}");
                 self.camera = None;
             }
         }
@@ -418,7 +418,7 @@ impl ZoomBerryApp {
     }
 }
 
-impl eframe::App for ZoomBerryApp {
+impl eframe::App for ZoomBagelApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         if cfg!(target_os = "macos") {
             // Shared across viewports on Mac so the bubble corners stay clear.
@@ -534,7 +534,7 @@ impl eframe::App for ZoomBerryApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.add_space(8.0);
             ui.heading(
-                RichText::new("ZoomBerry")
+                RichText::new("ZoomBagel")
                     .size(32.0)
                     .color(Color32::from_rgb(140, 90, 220)),
             );

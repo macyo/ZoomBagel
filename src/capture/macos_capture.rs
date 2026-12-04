@@ -1,4 +1,4 @@
-//! macOS display capture that drops ZoomBerry windows from the frame.
+//! macOS display capture that drops ZoomBagel windows from the frame.
 //!
 //! xcap uses `OptionAll`, which can still grab ordered-out / transparent GL
 //! windows (settings "ghost"). We capture on-screen windows, then for every
@@ -99,7 +99,7 @@ struct OwnWindow {
     bounds: CgRect,
 }
 
-/// Capture a display by active-display list index, omitting ZoomBerry windows.
+/// Capture a display by active-display list index, omitting ZoomBagel windows.
 pub fn capture_display(index: usize) -> Result<(RgbaImage, i32, i32)> {
     let mut displays = [0u32; 32];
     let mut count = 0u32;

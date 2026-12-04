@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-pub const BUBBLE_TITLE: &str = "ZoomBerry Camera";
-pub const MAIN_TITLE: &str = "ZoomBerry";
-pub const COUNTDOWN_TITLE: &str = "ZoomBerry Countdown";
+pub const BUBBLE_TITLE: &str = "ZoomBagel Camera";
+pub const MAIN_TITLE: &str = "ZoomBagel";
+pub const COUNTDOWN_TITLE: &str = "ZoomBagel Countdown";
 pub const HUD_HEIGHT: f32 = 52.0;
 /// Windows layered-window color key - painted in "empty" bubble pixels so they
 /// disappear. Avoid using this exact RGB for ring/button colors.
@@ -38,12 +38,12 @@ pub struct BubbleHudActions {
 }
 
 fn bubble_viewport_id() -> ViewportId {
-    ViewportId::from_hash_of("zoomberry_webcam_bubble")
+    ViewportId::from_hash_of("zoombagel_webcam_bubble")
 }
 
 #[cfg(target_os = "macos")]
 fn countdown_viewport_id() -> ViewportId {
-    ViewportId::from_hash_of("zoomberry_countdown")
+    ViewportId::from_hash_of("zoombagel_countdown")
 }
 
 struct BubblePaintCache {
@@ -149,7 +149,7 @@ pub fn show_bubble_viewport(
                         } else {
                             cache.diameter_px = diameter_px;
                             cache.texture = Some(ctx.load_texture(
-                                "zoomberry_bubble_preview",
+                                "zoombagel_bubble_preview",
                                 color,
                                 egui::TextureOptions::LINEAR,
                             ));
@@ -169,7 +169,7 @@ pub fn show_bubble_viewport(
                 };
                 let response = ui.interact(
                     response.rect,
-                    Id::new("zoomberry_bubble_drag"),
+                    Id::new("zoombagel_bubble_drag"),
                     Sense::click_and_drag(),
                 );
 
@@ -359,7 +359,7 @@ fn paint_countdown_in_circle(ui: &egui::Ui, rect: egui::Rect, secs: u32) {
     );
 }
 
-/// Tiny 4-bar oscillator - ZoomBerry green so it stays visible on light desks.
+/// Tiny 4-bar oscillator - ZoomBagel green so it stays visible on light desks.
 fn draw_audio_oscillator(ui: &mut egui::Ui, levels: &[f32; METER_BARS]) {
     const BARS: usize = 4;
     let size = Vec2::new(26.0, 32.0);
@@ -492,7 +492,7 @@ fn maybe_apply_native_bubble_chrome(window_size: Vec2) {
     }
 }
 
-/// Re-apply capture exclusion for ZoomBerry UI windows (call while recording).
+/// Re-apply capture exclusion for ZoomBagel UI windows (call while recording).
 pub fn exclude_app_windows_from_capture() {
     #[cfg(any(windows, target_os = "macos"))]
     {
@@ -502,7 +502,7 @@ pub fn exclude_app_windows_from_capture() {
     }
 }
 
-/// Briefly surface ZoomBerry windows so ScreenCaptureKit can list them for
+/// Briefly surface ZoomBagel windows so ScreenCaptureKit can list them for
 /// `excludes_own_windows` (ordered-out windows are skipped by that filter).
 #[cfg(target_os = "macos")]
 pub fn surface_own_windows_for_exclusion() {
