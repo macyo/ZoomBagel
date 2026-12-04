@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 const COUNTDOWN_SECS: u64 = 5;
 
-pub struct ZoomBerryApp {
+pub struct ZoomBagelApp {
     settings: Settings,
     /// Last persisted snapshot — used to auto-save when anything changes.
     settings_saved: Settings,
@@ -43,7 +43,7 @@ pub struct ZoomBerryApp {
     error: Option<String>,
 }
 
-impl ZoomBerryApp {
+impl ZoomBagelApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         let settings = Settings::load();
         let _ = settings.ensure_save_folder();
@@ -57,7 +57,7 @@ impl ZoomBerryApp {
         let camera = match CameraHandle::start(cam_index, Some(Arc::clone(&camera_frames))) {
             Ok(handle) => Some(handle),
             Err(err) => {
-                eprintln!("[zoomberry] camera start failed: {err:#}");
+                eprintln!("[zoombagel] camera start failed: {err:#}");
                 None
             }
         };
@@ -150,7 +150,7 @@ impl ZoomBerryApp {
                 self.mic_meter = Some(meter);
             }
             Err(err) => {
-                eprintln!("[zoomberry] mic meter unavailable: {err:#}");
+                eprintln!("[zoombagel] mic meter unavailable: {err:#}");
                 self.audio_levels = empty_audio_levels();
             }
         }
@@ -186,7 +186,7 @@ impl ZoomBerryApp {
                 }
             }
             Err(err) => {
-                eprintln!("[zoomberry] camera start failed: {err:#}");
+                eprintln!("[zoombagel] camera start failed: {err:#}");
                 self.camera = None;
             }
         }
@@ -394,7 +394,7 @@ impl ZoomBerryApp {
     }
 }
 
-impl eframe::App for ZoomBerryApp {
+impl eframe::App for ZoomBagelApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         // Shared across all viewports. Keep alpha 0 so the circular bubble's
         // corners stay see-through; the main UI still covers itself with panels.
@@ -408,7 +408,7 @@ impl eframe::App for ZoomBerryApp {
         self.ensure_camera();
 
         let session_active = self.is_recording() || self.is_counting_down();
-        // Keep ZoomBerry UI windows out of captures (legacy CG + DXGI paths).
+        // Keep ZoomBagel UI windows out of captures (legacy CG + DXGI paths).
         if session_active {
             exclude_app_windows_from_capture();
             // Re-assert every frame — egui/winit can order the root back in.
@@ -498,7 +498,7 @@ impl eframe::App for ZoomBerryApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.add_space(8.0);
             ui.heading(
-                RichText::new("ZoomBerry")
+                RichText::new("ZoomBagel")
                     .size(32.0)
                     .color(Color32::from_rgb(140, 90, 220)),
             );

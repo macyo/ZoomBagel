@@ -33,10 +33,10 @@ impl CameraHandle {
         let stop_clone = Arc::clone(&stop);
 
         let join = thread::Builder::new()
-            .name("zoomberry-camera".into())
+            .name("zoombagel-camera".into())
             .spawn(move || {
                 if let Err(err) = camera_loop(device_index, frame_clone, stop_clone) {
-                    eprintln!("[zoomberry] camera error: {err:#}");
+                    eprintln!("[zoombagel] camera error: {err:#}");
                 }
             })
             .context("spawning camera thread")?;
@@ -86,10 +86,10 @@ fn camera_loop(
                         *guard = Some(rgba);
                     }
                 }
-                Err(err) => eprintln!("[zoomberry] decode frame: {err}"),
+                Err(err) => eprintln!("[zoombagel] decode frame: {err}"),
             },
             Err(err) => {
-                eprintln!("[zoomberry] camera frame: {err}");
+                eprintln!("[zoombagel] camera frame: {err}");
                 thread::sleep(Duration::from_millis(50));
             }
         }

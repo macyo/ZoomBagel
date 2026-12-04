@@ -53,7 +53,7 @@ impl Recorder {
         let started_at = Instant::now();
 
         let join = thread::Builder::new()
-            .name("zoomberry-record".into())
+            .name("zoombagel-record".into())
             .spawn(move || {
                 let result = run_recording(config, stop_c, discard_c, Arc::clone(&state_c));
                 let mut guard = state_c.lock().unwrap();
@@ -136,8 +136,8 @@ fn run_recording(
     let temp_dir = config
         .output
         .parent()
-        .map(|p| p.join(".zoomberry-tmp"))
-        .unwrap_or_else(|| PathBuf::from(".zoomberry-tmp"));
+        .map(|p| p.join(".zoombagel-tmp"))
+        .unwrap_or_else(|| PathBuf::from(".zoombagel-tmp"));
     std::fs::create_dir_all(&temp_dir)?;
     let video_only = temp_dir.join(format!(
         "video-{}.mp4",
@@ -161,7 +161,7 @@ fn run_recording(
     let mut wav = match &mic {
         Ok(m) => Some(WavWriter::create(&wav_path, m.sample_rate, m.channels)?),
         Err(err) => {
-            eprintln!("[zoomberry] mic unavailable, recording silent video: {err:#}");
+            eprintln!("[zoombagel] mic unavailable, recording silent video: {err:#}");
             None
         }
     };
@@ -223,7 +223,7 @@ fn run_recording(
                 frames_written += 1;
             }
             Err(err) => {
-                eprintln!("[zoomberry] capture frame failed: {err:#}");
+                eprintln!("[zoombagel] capture frame failed: {err:#}");
             }
         }
     }

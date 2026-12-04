@@ -53,7 +53,7 @@ pub fn list_windows() -> Result<Vec<WindowInfo>> {
             continue;
         }
         let app_name = w.app_name().context("reading window app name")?;
-        if title.contains("ZoomBerry") || app_name.to_lowercase().contains("zoomberry") {
+        if title.contains("ZoomBagel") || app_name.to_lowercase().contains("zoombagel") {
             continue;
         }
         let width = w.width().context("reading window width")?;
@@ -94,7 +94,7 @@ struct MacDisplayStream {
 #[cfg(target_os = "macos")]
 impl MacDisplayStream {
     fn start(index: usize, fps: u32) -> Result<Self> {
-        // Caller must surface ZoomBerry windows on the *main* thread before this
+        // Caller must surface ZoomBagel windows on the *main* thread before this
         // so ScreenCaptureKit's excludes_own_windows can see them. Do not touch
         // NSWindow from this record-thread path (AppKit will trap).
         let monitors = xcap::Monitor::all().context("listing monitors")?;
@@ -121,7 +121,7 @@ impl MacDisplayStream {
         let latest_c = Arc::clone(&latest);
         let (stop_tx, stop_rx) = mpsc::channel();
         let drain = thread::Builder::new()
-            .name("zoomberry-sck-drain".into())
+            .name("zoombagel-sck-drain".into())
             .spawn(move || drain_frames(rx, stop_rx, latest_c))
             .context("spawning ScreenCaptureKit drain")?;
 
