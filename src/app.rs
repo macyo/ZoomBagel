@@ -20,9 +20,9 @@ use std::time::{Duration, Instant};
 
 const COUNTDOWN_SECS: u64 = 5;
 
-pub struct ZoomzoopApp {
+pub struct ZoomBerryApp {
     settings: Settings,
-    /// Last persisted snapshot — used to auto-save when anything changes.
+    /// Last persisted snapshot � used to auto-save when anything changes.
     settings_saved: Settings,
     displays: Vec<DisplayInfo>,
     windows: Vec<WindowInfo>,
@@ -45,7 +45,7 @@ pub struct ZoomzoopApp {
     error: Option<String>,
 }
 
-impl ZoomzoopApp {
+impl ZoomBerryApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         let settings = Settings::load();
         let _ = settings.ensure_save_folder();
@@ -59,7 +59,7 @@ impl ZoomzoopApp {
         let camera = match CameraHandle::start(cam_index, Some(Arc::clone(&camera_frames))) {
             Ok(handle) => Some(handle),
             Err(err) => {
-                eprintln!("[zoomzoop] camera start failed: {err:#}");
+                eprintln!("[zoomberry] camera start failed: {err:#}");
                 None
             }
         };
@@ -77,7 +77,7 @@ impl ZoomzoopApp {
             );
             status = "Missing FFmpeg".into();
         } else if camera.is_none() {
-            status = "Camera unavailable — you can still record screen-only".into();
+            status = "Camera unavailable � you can still record screen-only".into();
         }
 
         let bubble_pos_live = Arc::new(Mutex::new(settings.bubble_pos));
@@ -112,7 +112,7 @@ impl ZoomzoopApp {
     }
 
     fn autosave_settings_if_changed(&mut self) {
-        // Skip while dragging the bubble — position updates every frame.
+        // Skip while dragging the bubble � position updates every frame.
         if self.bubble_dragging {
             return;
         }
@@ -152,7 +152,7 @@ impl ZoomzoopApp {
                 self.mic_meter = Some(meter);
             }
             Err(err) => {
-                eprintln!("[zoomzoop] mic meter unavailable: {err:#}");
+                eprintln!("[zoomberry] mic meter unavailable: {err:#}");
                 self.audio_levels = empty_audio_levels();
             }
         }
@@ -188,7 +188,7 @@ impl ZoomzoopApp {
                 }
             }
             Err(err) => {
-                eprintln!("[zoomzoop] camera start failed: {err:#}");
+                eprintln!("[zoomberry] camera start failed: {err:#}");
                 self.camera = None;
             }
         }
@@ -237,7 +237,7 @@ impl ZoomzoopApp {
             return;
         }
         self.error = None;
-        self.status = format!("Starting in {COUNTDOWN_SECS}…");
+        self.status = format!("Starting in {COUNTDOWN_SECS}�");
         self.countdown_ends_at =
             Some(Instant::now() + Duration::from_secs(COUNTDOWN_SECS));
     }
@@ -293,7 +293,7 @@ impl ZoomzoopApp {
                 set_settings_window_session_hidden(true);
                 self.settings_window_hidden = true;
                 self.recorder = Some(rec);
-                self.status = format!("Recording → {}", output.display());
+                self.status = format!("Recording ? {}", output.display());
                 self.error = None;
                 self.last_output = None;
                 let _ = self.settings.save();
@@ -310,7 +310,7 @@ impl ZoomzoopApp {
         self.pending_restart = false;
         if let Some(rec) = &self.recorder {
             rec.request_stop();
-            self.status = "Finalizing…".into();
+            self.status = "Finalizing�".into();
         }
     }
 
@@ -318,7 +318,7 @@ impl ZoomzoopApp {
         if let Some(rec) = &self.recorder {
             self.pending_restart = true;
             rec.request_discard();
-            self.status = "Restarting…".into();
+            self.status = "Restarting�".into();
             return;
         }
         self.pending_restart = false;
@@ -353,7 +353,7 @@ impl ZoomzoopApp {
             }
             RecordState::Finalizing => {
                 if !self.pending_restart {
-                    self.status = "Finalizing…".into();
+                    self.status = "Finalizing�".into();
                 }
             }
             RecordState::Recording => {}
@@ -397,7 +397,7 @@ impl ZoomzoopApp {
         show_countdown_viewport(ctx, self.countdown_display(), secs.max(1), true);
         #[cfg(windows)]
         let _ = self.countdown_display();
-        self.status = format!("Starting in {secs}…");
+        self.status = format!("Starting in {secs}�");
         ctx.request_repaint();
     }
 
@@ -418,13 +418,13 @@ impl ZoomzoopApp {
     }
 }
 
-impl eframe::App for ZoomzoopApp {
+impl eframe::App for ZoomBerryApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         if cfg!(target_os = "macos") {
             // Shared across viewports on Mac so the bubble corners stay clear.
             egui::Rgba::TRANSPARENT.to_array()
         } else {
-            // Opaque root on Windows — avoids DWM transparent-window cascades.
+            // Opaque root on Windows � avoids DWM transparent-window cascades.
             [0.10, 0.10, 0.11, 1.0]
         }
     }
@@ -439,7 +439,7 @@ impl eframe::App for ZoomzoopApp {
         if session_active {
             exclude_app_windows_from_capture();
             // macOS: hide settings so it can't ghost into ScreenCaptureKit.
-            // Windows: do NOT Visible(false) the root — that + secondary viewports
+            // Windows: do NOT Visible(false) the root � that + secondary viewports
             // caused endless window spawning; exclusion affinity is enough.
             #[cfg(target_os = "macos")]
             if !self.settings_window_hidden {
@@ -517,7 +517,7 @@ impl eframe::App for ZoomzoopApp {
             }
         }
 
-        // Re-check after bubble/HUD actions — countdown may have just started.
+        // Re-check after bubble/HUD actions � countdown may have just started.
         let session_active = self.is_recording() || self.is_counting_down();
         // macOS: skip painting settings while hidden so the transparent GL root
         // doesn't reappear as a capture ghost.
@@ -534,9 +534,9 @@ impl eframe::App for ZoomzoopApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.add_space(8.0);
             ui.heading(
-                RichText::new("Zoomzoop")
+                RichText::new("ZoomBerry")
                     .size(32.0)
-                    .color(Color32::from_rgb(40, 160, 100)),
+                    .color(Color32::from_rgb(140, 90, 220)),
             );
             ui.label(
                 RichText::new("Screen + circular webcam recorder")
@@ -635,7 +635,7 @@ impl eframe::App for ZoomzoopApp {
                                     ui.selectable_value(
                                         &mut self.settings.selected_display,
                                         d.index,
-                                        format!("{} ({}×{})", d.name, d.width, d.height),
+                                        format!("{} ({}�{})", d.name, d.width, d.height),
                                     );
                                 }
                             });
@@ -656,7 +656,7 @@ impl eframe::App for ZoomzoopApp {
                             .show_ui(ui, |ui| {
                                 for w in &self.windows {
                                     let label =
-                                        format!("{} — {}", truncate(&w.title, 40), w.app_name);
+                                        format!("{} � {}", truncate(&w.title, 40), w.app_name);
                                     ui.selectable_value(
                                         &mut self.settings.selected_window,
                                         Some(w.id),
@@ -692,7 +692,7 @@ impl eframe::App for ZoomzoopApp {
             if self.mic_meter.is_none() {
                 ui.colored_label(
                     Color32::from_rgb(220, 140, 60),
-                    "Mic meter unavailable — check microphone permission.",
+                    "Mic meter unavailable � check microphone permission.",
                 );
             }
 
@@ -709,7 +709,7 @@ impl eframe::App for ZoomzoopApp {
             ui.horizontal(|ui| {
                 ui.label("Save folder:");
                 ui.monospace(self.settings.save_folder.display().to_string());
-                if ui.button("Browse…").clicked() {
+                if ui.button("Browse�").clicked() {
                     if let Some(folder) = rfd::FileDialog::new()
                         .set_directory(&self.settings.save_folder)
                         .pick_folder()
@@ -794,7 +794,7 @@ impl eframe::App for ZoomzoopApp {
 fn truncate(s: &str, max: usize) -> String {
     let mut t: String = s.chars().take(max).collect();
     if s.chars().count() > max {
-        t.push('…');
+        t.push('�');
     }
     t
 }

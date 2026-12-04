@@ -206,7 +206,7 @@ pub fn retimestamp_video(
         bail!("actual fps too low ({actual_fps:.2}); recording may have failed");
     }
 
-    // Already close enough — no correction needed.
+    // Already close enough � no correction needed.
     if (actual_fps - claimed_fps).abs() < 0.35 {
         fs::copy(input, output)
             .with_context(|| format!("copying {}", input.display()))?;
@@ -215,7 +215,7 @@ pub fn retimestamp_video(
 
     let scale = claimed_fps / actual_fps;
     eprintln!(
-        "[zoomzoop] retiming video: claimed {claimed_fps:.2} fps, actual {actual_fps:.2} fps (scale {scale:.3})"
+        "[zoomberry] retiming video: claimed {claimed_fps:.2} fps, actual {actual_fps:.2} fps (scale {scale:.3})"
     );
 
     let mut cmd = Command::new("ffmpeg");
@@ -326,7 +326,7 @@ fn pick_video_codec() -> String {
     "libx264".into()
 }
 
-/// Scale RGBA image to target size (keeps aspect by letterboxing if needed — here we stretch to exact WxH after computing target).
+/// Scale RGBA image to target size (keeps aspect by letterboxing if needed � here we stretch to exact WxH after computing target).
 pub fn rgba_to_rgb24_scaled(
     rgba: &image::RgbaImage,
     target_w: u32,

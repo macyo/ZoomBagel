@@ -1,9 +1,9 @@
 [package]
-name = "zoomzoop"
+name = "zoomberry"
 version = "0.1.0"
 edition = "2021"
 description = "Cross-platform Loom-style screen recorder with circular webcam overlay"
-authors = ["Zoomzoop"]
+authors = ["ZoomBerry"]
 license = "MIT"
 
 [dependencies]

@@ -7,15 +7,15 @@ mod capture;
 mod record;
 mod settings;
 
-use app::ZoomzoopApp;
+use app::ZoomBerryApp;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
     // macOS: transparent root GL so the bubble corners are true alpha.
-    // Windows: keep the root opaque — transparent + multi-viewport caused an
+    // Windows: keep the root opaque - transparent + multi-viewport caused an
     // endless DWM window cascade on some machines.
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Zoomzoop")
+        .with_title("ZoomBerry")
         .with_inner_size([440.0, 720.0])
         .with_min_inner_size([380.0, 560.0]);
     if cfg!(target_os = "macos") {
@@ -28,8 +28,8 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "Zoomzoop",
+        "ZoomBerry",
         options,
-        Box::new(|cc| Ok(Box::new(ZoomzoopApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(ZoomBerryApp::new(cc)))),
     )
 }

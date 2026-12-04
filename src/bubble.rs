@@ -12,11 +12,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-pub const BUBBLE_TITLE: &str = "Zoomzoop Camera";
-pub const MAIN_TITLE: &str = "Zoomzoop";
-pub const COUNTDOWN_TITLE: &str = "Zoomzoop Countdown";
+pub const BUBBLE_TITLE: &str = "ZoomBerry Camera";
+pub const MAIN_TITLE: &str = "ZoomBerry";
+pub const COUNTDOWN_TITLE: &str = "ZoomBerry Countdown";
 pub const HUD_HEIGHT: f32 = 52.0;
-/// Windows layered-window color key — painted in “empty” bubble pixels so they
+/// Windows layered-window color key - painted in "empty" bubble pixels so they
 /// disappear. Avoid using this exact RGB for ring/button colors.
 #[cfg(windows)]
 const WIN_COLOR_KEY: [u8; 3] = [255, 0, 255];
@@ -38,12 +38,12 @@ pub struct BubbleHudActions {
 }
 
 fn bubble_viewport_id() -> ViewportId {
-    ViewportId::from_hash_of("zoomzoop_webcam_bubble")
+    ViewportId::from_hash_of("zoomberry_webcam_bubble")
 }
 
 #[cfg(target_os = "macos")]
 fn countdown_viewport_id() -> ViewportId {
-    ViewportId::from_hash_of("zoomzoop_countdown")
+    ViewportId::from_hash_of("zoomberry_countdown")
 }
 
 struct BubblePaintCache {
@@ -149,7 +149,7 @@ pub fn show_bubble_viewport(
                         } else {
                             cache.diameter_px = diameter_px;
                             cache.texture = Some(ctx.load_texture(
-                                "zoomzoop_bubble_preview",
+                                "zoomberry_bubble_preview",
                                 color,
                                 egui::TextureOptions::LINEAR,
                             ));
@@ -169,7 +169,7 @@ pub fn show_bubble_viewport(
                 };
                 let response = ui.interact(
                     response.rect,
-                    Id::new("zoomzoop_bubble_drag"),
+                    Id::new("zoomberry_bubble_drag"),
                     Sense::click_and_drag(),
                 );
 
@@ -180,7 +180,7 @@ pub fn show_bubble_viewport(
 
                 if response.drag_started() {
                     *dragging = true;
-                    // Hand the move off to the OS — per-frame OuterPosition is what stutters.
+                    // Hand the move off to the OS - per-frame OuterPosition is what stutters.
                     ctx.send_viewport_cmd(ViewportCommand::StartDrag);
                 }
 
@@ -198,7 +198,7 @@ pub fn show_bubble_viewport(
                     }
                 }
 
-                // Skip HUD chrome while dragging — less layout work mid-move.
+                // Skip HUD chrome while dragging - less layout work mid-move.
                 if !*dragging {
                     ui.allocate_ui(Vec2::new(diameter, HUD_HEIGHT), |ui| {
                         ui.add_space(6.0);
@@ -230,7 +230,7 @@ pub fn show_bubble_viewport(
 
                                 draw_audio_oscillator(ui, &levels_snapshot);
 
-                                if rounded_icon_button(ui, "↻", ICON)
+                                if rounded_icon_button(ui, "?", ICON)
                                     .on_hover_text("Restart")
                                     .clicked()
                                 {
@@ -276,7 +276,7 @@ pub fn show_bubble_viewport(
         if !*dragging && (first || size_changed) {
             maybe_apply_native_bubble_chrome(window_size);
         }
-        // Re-assert color key every frame — winit can clear WS_EX_LAYERED on resize.
+        // Re-assert color key every frame - winit can clear WS_EX_LAYERED on resize.
         #[cfg(windows)]
         apply_bubble_color_key(BUBBLE_TITLE);
     });
@@ -359,7 +359,7 @@ fn paint_countdown_in_circle(ui: &egui::Ui, rect: egui::Rect, secs: u32) {
     );
 }
 
-/// Tiny 4-bar oscillator — Zoomzoop green so it stays visible on light desks.
+/// Tiny 4-bar oscillator - ZoomBerry green so it stays visible on light desks.
 fn draw_audio_oscillator(ui: &mut egui::Ui, levels: &[f32; METER_BARS]) {
     const BARS: usize = 4;
     let size = Vec2::new(26.0, 32.0);
@@ -381,10 +381,10 @@ fn draw_audio_oscillator(ui: &mut egui::Ui, levels: &[f32; METER_BARS]) {
     let max_h = rect.height() - 2.0;
     let total_w = BARS as f32 * bar_w + (BARS as f32 - 1.0) * gap;
     let origin_x = rect.center().x - total_w * 0.5;
-    // Brand green — readable on white walls / bright monitors.
+    // Brand green - readable on white walls / bright monitors.
     let bar_color = Color32::from_rgb(40, 180, 110);
     for (i, &level) in bars.iter().enumerate() {
-        // Stronger vertical travel so quiet→loud clearly reads as bars rising.
+        // Stronger vertical travel so quiet?loud clearly reads as bars rising.
         let boosted = (level.clamp(0.0, 1.0).powf(0.65)).clamp(0.0, 1.0);
         let h = min_h + boosted * (max_h - min_h);
         let x = origin_x + i as f32 * (bar_w + gap);
@@ -492,7 +492,7 @@ fn maybe_apply_native_bubble_chrome(window_size: Vec2) {
     }
 }
 
-/// Re-apply capture exclusion for Zoomzoop UI windows (call while recording).
+/// Re-apply capture exclusion for ZoomBerry UI windows (call while recording).
 pub fn exclude_app_windows_from_capture() {
     #[cfg(any(windows, target_os = "macos"))]
     {
@@ -502,7 +502,7 @@ pub fn exclude_app_windows_from_capture() {
     }
 }
 
-/// Briefly surface Zoomzoop windows so ScreenCaptureKit can list them for
+/// Briefly surface ZoomBerry windows so ScreenCaptureKit can list them for
 /// `excludes_own_windows` (ordered-out windows are skipped by that filter).
 #[cfg(target_os = "macos")]
 pub fn surface_own_windows_for_exclusion() {
@@ -592,7 +592,7 @@ pub fn set_settings_window_session_hidden(hidden: bool) {
     }
     #[cfg(windows)]
     {
-        // Do NOT call ShowWindow here — fighting egui/winit visibility creates
+        // Do NOT call ShowWindow here - fighting egui/winit visibility creates
         // duplicate HWNDs and can cascade into an endless window chain on DWM.
         let _ = hidden;
         exclude_window_from_capture(MAIN_TITLE);
@@ -610,7 +610,7 @@ fn find_window_by_title(title: &str) -> isize {
     unsafe { FindWindowW(std::ptr::null(), title_wide.as_ptr()) }
 }
 
-/// Make magenta “empty” pixels invisible via WS_EX_LAYERED + color key.
+/// Make magenta "empty" pixels invisible via WS_EX_LAYERED + color key.
 #[cfg(windows)]
 fn apply_bubble_color_key(title: &str) {
     #[link(name = "user32")]
@@ -654,7 +654,7 @@ fn exclude_window_from_capture(title: &str) {
         fn SetWindowDisplayAffinity(hwnd: isize, affinity: u32) -> i32;
     }
 
-    // WDA_EXCLUDEFROMCAPTURE — visible on desktop, omitted from captures.
+    // WDA_EXCLUDEFROMCAPTURE - visible on desktop, omitted from captures.
     const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
 
     let hwnd = find_window_by_title(title);
@@ -681,7 +681,7 @@ fn apply_bubble_window_chrome(title: &str) {
         let clear: *mut Object = msg_send![class!(NSColor), clearColor];
         let _: () = msg_send![window, setBackgroundColor: clear];
         let _: () = msg_send![window, setHasShadow: NO];
-        // SharingNone — still re-asserted while recording; reduces CG ghosts.
+        // SharingNone - still re-asserted while recording; reduces CG ghosts.
         const NS_WINDOW_SHARING_NONE: usize = 0;
         let _: () = msg_send![window, setSharingType: NS_WINDOW_SHARING_NONE];
     }
@@ -723,7 +723,7 @@ pub fn apply_opaque_settings_window_chrome() {}
 fn exclude_window_from_capture(title: &str) {
     use objc::{msg_send, sel, sel_impl};
 
-    // NSWindowSharingNone — visible on desktop, omitted from captures.
+    // NSWindowSharingNone - visible on desktop, omitted from captures.
     const NS_WINDOW_SHARING_NONE: usize = 0;
 
     unsafe {
