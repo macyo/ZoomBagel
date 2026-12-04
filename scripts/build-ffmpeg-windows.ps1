@@ -71,8 +71,11 @@ set -euo pipefail
 export MSYSTEM=MINGW64
 export PATH="/mingw64/bin:/usr/bin:`$PATH"
 cd '$SrcMsys'
+# Prefer MSYS make when present; MinGW make is fine for in-tree builds.
+MAKE_BIN="make"
+if [ -x /usr/bin/make ]; then MAKE_BIN=/usr/bin/make; fi
 if [ -f ffbuild/config.mak ] || [ -f config.mak ]; then
-  /usr/bin/make distclean || true
+  "`$MAKE_BIN" distclean || true
 fi
 ./configure \
   --prefix='$PrefixMsys' \
@@ -104,8 +107,8 @@ fi
   --enable-filter=scale,setpts,aresample,anull,null,format \
   --enable-parser=h264,aac \
   --enable-bsf=aac_adtstoasc,extract_extradata
-/usr/bin/make -j`$(nproc 2>/dev/null || echo 4)
-/usr/bin/make install
+"`$MAKE_BIN" -j`$(nproc 2>/dev/null || echo 4)
+"`$MAKE_BIN" install
 "@
 
 $TmpSh = Join-Path $BuildDir "build.sh"
