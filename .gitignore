@@ -1,8 +1,57 @@
-/target
+# Rust
+/target/
 **/*.rs.bk
+Cargo.lock.bak
+
+# Packager / release output
+/dist/
+*.dmg
+*.app/
+*.msi
+*.exe
+!run.ps1
+*.nsis.zip
+*.wixpdb
+
+# Local recordings / temp
 .zoombagel-tmp/
 *.mp4
 *.wav
+*.mov
+
+# OS
 .DS_Store
-.venv-frames/
+Thumbs.db
+Desktop.ini
+
+# Editors / IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Env / secrets — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.key
+*.cer
+*.crt
+AuthKey_*.p8
+*_secret*
+credentials.json
+secrets/
+
+# Apple notarization leftovers
+*.notarize.zip
+notarization-*.json
+stapler-*.log
+
+# Local tooling / analysis
+.venv*/
 tmp-frames/
+*.log

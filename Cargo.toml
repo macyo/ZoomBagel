@@ -5,6 +5,33 @@ edition = "2021"
 description = "Cross-platform Loom-style screen recorder with circular webcam overlay"
 authors = ["ZoomBagel"]
 license = "MIT"
+repository = "https://github.com/macyo/ZoomBagel"
+homepage = "https://github.com/macyo/ZoomBagel"
+readme = "README.md"
+
+# Packaging via cargo-packager (macOS .app/.dmg, Windows NSIS).
+# Signing/notarization are NOT configured here — see docs/SIGNING.md.
+[package.metadata.packager]
+product-name = "ZoomBagel"
+identifier = "com.macyo.zoombagel"
+version = "0.1.0"
+before-packaging-command = "cargo build --release"
+out-dir = "dist"
+icons = ["assets/icon.png"]
+copyright = "Copyright (c) 2026 ZoomBagel contributors"
+category = "Utility"
+description = "Local-first screen recorder with a circular webcam bubble"
+
+[package.metadata.packager.macos]
+minimum-system-version = "11.0"
+# Merged into the generated app Info.plist (camera / microphone usage strings).
+info-plist-path = "assets/macos/Info.plist"
+# Signing identity / notarization credentials must be supplied by the maintainer.
+# Do not enable automatic signing in CI without secrets — see docs/SIGNING.md.
+
+[package.metadata.packager.windows]
+# NSIS installer; Authenticode signing is a separate post-step (docs/SIGNING.md).
+allow-downgrades = true
 
 [dependencies]
 anyhow = "1"
