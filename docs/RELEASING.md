@@ -9,7 +9,7 @@ Versioning uses **SemVer** in `Cargo.toml` and Git tags such as **`v0.1.0`**.
 - [ ] `Cargo.toml` `version` matches the intended tag (e.g. `0.1.0` → `v0.1.0`)
 - [ ] `CHANGELOG.md` updated; move `[Unreleased]` notes into the version section
 - [ ] CI green on the commit you will tag ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml))
-- [ ] You understand FFmpeg is **not** bundled — release notes must say users need FFmpeg on `PATH`
+- [ ] Bundled LGPL FFmpeg is built from the pinned scripts (`n7.1.1`) or will be built in the Release workflow — end users must **not** be told to install FFmpeg
 - [ ] Signing credentials available only if you intend to sign this build ([SIGNING.md](SIGNING.md))
 
 ## 1. Build
@@ -18,11 +18,11 @@ Versioning uses **SemVer** in `Cargo.toml` and Git tags such as **`v0.1.0`**.
 
 ```bash
 # macOS
-cargo build --release
-./scripts/package-macos.sh
+./scripts/build-ffmpeg-macos.sh
+./scripts/package-macos.sh   # fails if vendor ffmpeg missing; asserts Contents/Resources/bin/ffmpeg
 
-# Windows (PowerShell)
-cargo build --release
+# Windows (PowerShell + MSYS2 MinGW64 tools)
+.\scripts\build-ffmpeg-windows.ps1
 .\scripts\package-windows.ps1
 ```
 
@@ -44,7 +44,7 @@ It does **not** publish and does **not** Developer ID–sign or notarize.
 
 - [ ] Install on a Mac that never built the project; confirm Gatekeeper / security warnings (**not Developer ID signed or notarized**) and that recording works after granting permissions
 - [ ] Install on a clean Windows PC; confirm SmartScreen behavior for an Authenticode-unsigned installer and a short recording
-- [ ] Confirm FFmpeg is installed separately and ZoomBagel reports ready / encodes MP4
+- [ ] Confirm ZoomBagel reports ready **without** a separate FFmpeg install and encodes MP4 (VideoToolbox / Media Foundation)
 
 ## 3. Sign (when credentials exist)
 
@@ -91,7 +91,7 @@ Get-FileHash -Algorithm SHA256 .\ZoomBagel_*_x64-setup.exe |
 
 - [ ] Open the draft from the Release workflow (or create one manually)
 - [ ] Attach: macOS DMG (and/or signed app zip), Windows NSIS `.exe`, `SHA256SUMS.txt`
-- [ ] Release notes: features, FFmpeg requirement, and signing status **truthfully** (e.g. “not Developer ID signed or notarized; macOS may display a security warning”)
+- [ ] Release notes: features, bundled LGPL FFmpeg (no separate install), and signing status **truthfully** (e.g. “not Developer ID signed or notarized; macOS may display a security warning”)
 
 ## 8. Verify downloaded assets
 
@@ -120,13 +120,13 @@ Get-FileHash -Algorithm SHA256 .\ZoomBagel_*_x64-setup.exe
 
 ## FFmpeg redistribution note
 
-Do **not** ship FFmpeg inside ZoomBagel installers until:
+Release packages **do** ship a pinned LGPL FFmpeg build (see [FFMPEG-DISTRIBUTION.md](FFMPEG-DISTRIBUTION.md), [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md), `vendor/ffmpeg/PROVENANCE.md`).
 
-1. The exact FFmpeg source/commit and enabled libraries are recorded
-2. License obligations (GPL/LGPL components, attribution) are satisfied
-3. A legal/compliance review is completed
+Before calling a release “compliance-cleared”:
 
-Until then, document “install FFmpeg yourself” in README and release notes.
+1. Confirm `BUILD_INFO.txt` / provenance for the exact bytes you ship
+2. Confirm notices + `COPYING.LGPLv2.1` are inside the package resources
+3. Complete any remaining legal review (static vs shared, trademarks, jurisdiction) — the docs describe an engineering approach, not counsel sign-off
 
 ## Rollback
 

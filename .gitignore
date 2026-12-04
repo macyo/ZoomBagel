@@ -55,3 +55,11 @@ stapler-*.log
 .venv*/
 tmp-frames/
 *.log
+
+# Bundled FFmpeg binaries / build trees (provenance docs stay tracked)
+/vendor/ffmpeg/**/ffmpeg
+/vendor/ffmpeg/**/ffmpeg.exe
+/vendor/ffmpeg/src-ffmpeg/
+/vendor/ffmpeg/build-*/
+/vendor/ffmpeg/**/BUILD_INFO.txt
+/packaging/bundle/

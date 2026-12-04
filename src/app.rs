@@ -1,7 +1,7 @@
 use crate::bubble::{
     apply_opaque_settings_window_chrome, exclude_app_windows_from_capture,
-    set_settings_window_session_hidden, show_bubble_viewport, show_countdown_viewport,
-    surface_own_windows_for_exclusion, BubbleHudState,
+    set_settings_window_session_hidden, show_bubble_viewport, surface_own_windows_for_exclusion,
+    BubbleHudState,
 };
 use crate::capture::audio::{
     default_input_device_name, empty_audio_levels, list_input_devices, AudioDeviceInfo, MicMeter,
@@ -9,7 +9,7 @@ use crate::capture::audio::{
 };
 use crate::capture::camera::{list_cameras, CameraDeviceInfo, CameraHandle, SharedCameraFrame};
 use crate::capture::screen::{list_displays, list_windows, CaptureTarget, DisplayInfo, WindowInfo};
-use crate::record::ffmpeg::which_ffmpeg;
+use crate::record::ffmpeg::{ffmpeg_path, missing_ffmpeg_message};
 use crate::record::pipeline::{RecordConfig, RecordState, Recorder, SharedBubblePos};
 use crate::settings::{CaptureMode, Quality, Settings};
 use eframe::egui::{self, Color32, RichText};
@@ -65,15 +65,13 @@ impl ZoomBagelApp {
         let displays = list_displays().unwrap_or_default();
         let windows = list_windows().unwrap_or_default();
         let mics = list_input_devices().unwrap_or_default();
-        let ffmpeg_ok = which_ffmpeg().is_some();
+        let ffmpeg_ok = ffmpeg_path().is_some();
 
         let mut status = String::from("Ready");
         let mut error = None;
         if !ffmpeg_ok {
-            error = Some(
-                "FFmpeg not found on PATH. Install FFmpeg, then restart the terminal.".into(),
-            );
-            status = "Missing FFmpeg".into();
+            error = Some(missing_ffmpeg_message().into());
+            status = "Incomplete installation".into();
         } else if camera.is_none() {
             status = "Camera unavailable — you can still record screen-only".into();
         }
@@ -212,17 +210,19 @@ impl ZoomBagelApp {
         self.countdown_ends_at.is_some()
     }
 
-    fn countdown_display(&self) -> Option<&DisplayInfo> {
-        if self.settings.capture_mode == CaptureMode::FullScreen {
-            self.displays.get(self.settings.selected_display)
+    fn countdown_secs_remaining(&self) -> Option<u32> {
+        let ends_at = self.countdown_ends_at?;
+        let remaining = ends_at.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            None
         } else {
-            self.displays.first()
+            Some(remaining.as_secs_f32().ceil() as u32)
         }
     }
 
     fn begin_countdown(&mut self) {
         if !self.ffmpeg_ok {
-            self.error = Some("Cannot record without FFmpeg on PATH.".into());
+            self.error = Some(missing_ffmpeg_message().into());
             return;
         }
         if self.is_recording() || self.is_counting_down() {
@@ -242,7 +242,7 @@ impl ZoomBagelApp {
 
     fn start_recording_now(&mut self) {
         if !self.ffmpeg_ok {
-            self.error = Some("Cannot record without FFmpeg on PATH.".into());
+            self.error = Some(missing_ffmpeg_message().into());
             return;
         }
         if self.is_recording() {
@@ -366,20 +366,17 @@ impl ZoomBagelApp {
 
     fn poll_countdown(&mut self, ctx: &egui::Context) {
         let Some(ends_at) = self.countdown_ends_at else {
-            show_countdown_viewport(ctx, None, 0, false);
             return;
         };
 
         let remaining = ends_at.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             self.countdown_ends_at = None;
-            show_countdown_viewport(ctx, None, 0, false);
             self.start_recording_now();
             return;
         }
 
         let secs = remaining.as_secs_f32().ceil() as u32;
-        show_countdown_viewport(ctx, self.countdown_display(), secs.max(1), true);
         self.status = format!("Starting in {secs}…");
         ctx.request_repaint();
     }
@@ -441,6 +438,7 @@ impl eframe::App for ZoomBagelApp {
         let hud = BubbleHudState {
             recording: self.is_recording(),
             counting_down: self.is_counting_down(),
+            countdown_secs: self.countdown_secs_remaining(),
             elapsed: self
                 .recorder
                 .as_ref()
@@ -448,6 +446,8 @@ impl eframe::App for ZoomBagelApp {
                 .unwrap_or_default(),
         };
 
+        let bubble_visible =
+            self.settings.show_bubble || self.is_counting_down() || self.is_recording();
         let actions = show_bubble_viewport(
             ctx,
             &self.camera_frames,
@@ -455,7 +455,7 @@ impl eframe::App for ZoomBagelApp {
             self.settings.mirror_webcam,
             self.settings.flip_vertical,
             &mut self.settings.bubble_pos,
-            self.settings.show_bubble,
+            bubble_visible,
             &mut self.bubble_dragging,
             hud,
             &self.audio_levels,

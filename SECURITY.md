@@ -20,6 +20,6 @@ You should receive an acknowledgement within a few days. Please give us reasonab
 
 In scope: ZoomBagel application code, packaging scripts, and GitHub Actions workflows in this repository.
 
-Out of scope: third-party tools you install yourself (for example FFmpeg builds from other vendors), or OS-level bugs unrelated to ZoomBagel.
+Out of scope: developer-only `PATH` FFmpeg installs, unrelated OS bugs, or counsel-level clearance of LGPL redistribution (see `docs/FFMPEG-DISTRIBUTION.md`).
 
 More product context: [docs/SECURITY-AND-PRIVACY.md](docs/SECURITY-AND-PRIVACY.md).

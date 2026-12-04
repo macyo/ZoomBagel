@@ -21,6 +21,9 @@ icons = ["assets/icon.png"]
 copyright = "Copyright (c) 2026 ZoomBagel contributors"
 category = "Utility"
 description = "Local-first screen recorder with a circular webcam bubble"
+# Staged by scripts/stage-ffmpeg-resources.{sh,ps1}: macOS → Contents/Resources/…;
+# Windows NSIS → next to the exe (we nest under resources/bin/ in the stage dir).
+resources = [{ src = "packaging/bundle", target = "." }]
 
 [package.metadata.packager.macos]
 minimum-system-version = "11.0"

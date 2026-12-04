@@ -88,10 +88,21 @@ jobs:
       - name: Install cargo-packager 0.11.8
         run: cargo install cargo-packager --version 0.11.8 --locked
 
-      - name: Package .app and .dmg
+      - name: Build pinned LGPL FFmpeg (n7.1.1)
+        run: ./scripts/build-ffmpeg-macos.sh
+
+      - name: Package .app and .dmg (fail if FFmpeg missing)
+        run: ./scripts/package-macos.sh
+
+      - name: Assert bundled FFmpeg in .app
         run: |
-          mkdir -p dist
-          cargo packager --release --formats app,dmg
+          set -euo pipefail
+          APP="$(find dist -maxdepth 2 -type d -name 'ZoomBagel.app' | head -n 1)"
+          test -n "$APP"
+          FF="$APP/Contents/Resources/bin/ffmpeg"
+          test -x "$FF"
+          shasum -a 256 "$FF"
+          "$FF" -hide_banner -encoders | grep h264_videotoolbox
 
       - name: List dist
         run: ls -la dist
@@ -135,11 +146,34 @@ jobs:
       - name: Install cargo-packager 0.11.8
         run: cargo install cargo-packager --version 0.11.8 --locked
 
-      - name: Package NSIS installer
-        run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          cargo packager --release --formats nsis
+      - name: Install MSYS2 and FFmpeg build deps
+        uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            git
+            make
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-nasm
+            diffutils
+
+      - name: Build pinned LGPL FFmpeg (n7.1.1)
         shell: pwsh
+        run: |
+          $env:Path = "C:\msys64\mingw64\bin;C:\msys64\usr\bin;" + $env:Path
+          .\scripts\build-ffmpeg-windows.ps1
+
+      - name: Package NSIS installer (fail if FFmpeg missing)
+        run: .\scripts\package-windows.ps1
+        shell: pwsh
+
+      - name: Assert staged FFmpeg present
+        shell: pwsh
+        run: |
+          $ff = "packaging\bundle\resources\bin\ffmpeg.exe"
+          if (-not (Test-Path $ff)) { throw "bundled FFmpeg missing: $ff" }
+          Get-FileHash -Algorithm SHA256 $ff
 
       - name: List dist
         run: Get-ChildItem -Recurse dist
@@ -224,7 +258,7 @@ jobs:
 
             Artifacts are **not Developer ID signed or notarized**; macOS may display a security warning.
             Any ad-hoc signature is not a public trust signature.
-            FFmpeg is **not** bundled; install FFmpeg separately.
+            FFmpeg is **bundled** (LGPL build from tag `n7.1.1`; no libx264 — see `docs/FFMPEG-DISTRIBUTION.md`).
             Verify downloads with `SHA256SUMS.txt` (see `docs/RELEASING.md`).
             Signing / notarization: see `docs/SIGNING.md` (not applied by this workflow).
           files: |

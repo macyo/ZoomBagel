@@ -6,5 +6,7 @@
 	<string>ZoomBagel uses your camera only when you choose to include a webcam overlay in a recording.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>ZoomBagel uses your microphone only when you choose to record audio.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>ZoomBagel captures your screen or a window only when you start a recording.</string>
 </dict>
 </plist>

@@ -32,7 +32,7 @@ ZoomBagel is a cross-platform, local-first Rust screen recorder that saves MP4 r
 ## Constraints and risks
 
 - No certificates, private keys, tokens, or credentials may enter the repository.
-- FFmpeg packaging and licence obligations must be verified before bundling it with a public installer.
+- Bundled FFmpeg uses an LGPL engineering approach (see `docs/FFMPEG-DISTRIBUTION.md`); legal review assumptions remain open.
 - Unsigned builds trigger Windows/macOS security warnings and are unsuitable for broad public promotion.
 
 ## Sources of truth

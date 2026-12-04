@@ -1,11 +1,10 @@
 use crate::capture::audio::{SharedAudioLevels, METER_BARS};
 use crate::capture::camera::SharedCameraFrame;
-use crate::capture::screen::DisplayInfo;
 use crate::record::compose::render_bubble_preview;
 use crate::settings::RingSettings;
 use egui::{
-    Color32, Context, Id, Pos2, RichText, Sense, TextureHandle, Vec2, ViewportBuilder,
-    ViewportCommand, ViewportId,
+    Align2, Color32, Context, FontId, Id, Pos2, Rect, RichText, Sense, TextureHandle, Vec2,
+    ViewportBuilder, ViewportCommand, ViewportId,
 };
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -13,13 +12,14 @@ use std::time::Duration;
 
 pub const BUBBLE_TITLE: &str = "ZoomBagel Camera";
 pub const MAIN_TITLE: &str = "ZoomBagel";
-pub const COUNTDOWN_TITLE: &str = "ZoomBagel Countdown";
 pub const HUD_HEIGHT: f32 = 52.0;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BubbleHudState {
     pub recording: bool,
     pub counting_down: bool,
+    /// Seconds remaining when `counting_down` (drawn inside the webcam circle).
+    pub countdown_secs: Option<u32>,
     pub elapsed: Duration,
 }
 
@@ -32,10 +32,6 @@ pub struct BubbleHudActions {
 
 fn bubble_viewport_id() -> ViewportId {
     ViewportId::from_hash_of("zoombagel_webcam_bubble")
-}
-
-fn countdown_viewport_id() -> ViewportId {
-    ViewportId::from_hash_of("zoombagel_countdown")
 }
 
 struct BubblePaintCache {
@@ -159,6 +155,10 @@ pub fn show_bubble_viewport(
                     Id::new("zoombagel_bubble_drag"),
                     Sense::click_and_drag(),
                 );
+
+                if let Some(secs) = hud.countdown_secs.filter(|_| hud.counting_down) {
+                    draw_countdown_in_circle(ui, response.rect, secs);
+                }
 
                 if response.drag_started() {
                     *dragging = true;
@@ -342,56 +342,24 @@ fn draw_audio_oscillator(ui: &mut egui::Ui, levels: &[f32; METER_BARS]) {
     }
 }
 
-/// Full-screen countdown overlay (number only).
-/// Mouse events pass through so the bubble's Record/Cancel/Stop pill stays clickable.
-pub fn show_countdown_viewport(
-    ctx: &Context,
-    display: Option<&DisplayInfo>,
-    remaining: u32,
-    visible: bool,
-) {
-    let id = countdown_viewport_id();
-    if !visible {
-        ctx.send_viewport_cmd_to(id, ViewportCommand::Visible(false));
-        return;
-    }
-
-    let (pos, size) = match display {
-        Some(d) => (
-            Pos2::new(d.x as f32, d.y as f32),
-            Vec2::new(d.width as f32, d.height as f32),
-        ),
-        None => (Pos2::ZERO, Vec2::new(1280.0, 800.0)),
-    };
-
-    let builder = ViewportBuilder::default()
-        .with_title(COUNTDOWN_TITLE)
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_always_on_top()
-        .with_mouse_passthrough(true)
-        .with_resizable(false)
-        .with_taskbar(false)
-        .with_inner_size(size)
-        .with_position(pos);
-
-    ctx.show_viewport_immediate(id, builder, |ctx, _class| {
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(Color32::from_rgba_unmultiplied(0, 0, 0, 120)))
-            .show(ctx, |ui| {
-                ui.centered_and_justified(|ui| {
-                    ui.label(
-                        RichText::new(remaining.max(1).to_string())
-                            .size(180.0)
-                            .strong()
-                            .color(Color32::WHITE),
-                    );
-                });
-            });
-
-        maybe_exclude_window(COUNTDOWN_TITLE);
-        ctx.request_repaint();
-    });
+fn draw_countdown_in_circle(ui: &egui::Ui, rect: Rect, secs: u32) {
+    let painter = ui.painter();
+    let center = rect.center();
+    let radius = rect.width() * 0.5;
+    // Soft dim over the webcam only — no fullscreen wash.
+    painter.circle_filled(
+        center,
+        radius,
+        Color32::from_rgba_unmultiplied(0, 0, 0, 150),
+    );
+    let font_size = (radius * 0.85).clamp(32.0, 110.0);
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        secs.max(1).to_string(),
+        FontId::proportional(font_size),
+        Color32::WHITE,
+    );
 }
 
 fn maybe_apply_native_bubble_chrome(window_size: Vec2) {
@@ -419,18 +387,12 @@ fn maybe_apply_native_bubble_chrome(window_size: Vec2) {
     }
 }
 
-fn maybe_exclude_window(title: &str) {
-    #[cfg(any(windows, target_os = "macos"))]
-    exclude_window_from_capture(title);
-}
-
 /// Re-apply capture exclusion for ZoomBagel UI windows (call while recording).
 pub fn exclude_app_windows_from_capture() {
     #[cfg(any(windows, target_os = "macos"))]
     {
         exclude_window_from_capture(MAIN_TITLE);
         exclude_window_from_capture(BUBBLE_TITLE);
-        exclude_window_from_capture(COUNTDOWN_TITLE);
     }
 }
 
@@ -442,7 +404,7 @@ pub fn surface_own_windows_for_exclusion() {
     use objc::{msg_send, sel, sel_impl};
 
     unsafe {
-        for title in [MAIN_TITLE, BUBBLE_TITLE, COUNTDOWN_TITLE] {
+        for title in [MAIN_TITLE, BUBBLE_TITLE] {
             let Some(window) = find_ns_window_by_title(title) else {
                 continue;
             };

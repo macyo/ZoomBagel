@@ -63,7 +63,7 @@ pub struct RingSettings {
 impl Default for RingSettings {
     fn default() -> Self {
         Self {
-            diameter: 180.0,
+            diameter: 300.0,
             thickness: 6.0,
             color: [140, 90, 220],
         }

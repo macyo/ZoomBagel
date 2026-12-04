@@ -4,7 +4,7 @@ Thanks for helping improve ZoomBagel.
 
 ## Development
 
-1. Install [Rust](https://rustup.rs) and **FFmpeg** on your `PATH` (ZoomBagel shells out to FFmpeg; it is not bundled).
+1. Install [Rust](https://rustup.rs). For `cargo run` without a packaged app, also put **FFmpeg** on your `PATH` (developer fallback). Release packages bundle a pinned LGPL build instead.
 2. Clone [macyo/ZoomBagel](https://github.com/macyo/ZoomBagel).
 3. Build:
 
@@ -13,7 +13,7 @@ cargo build --release
 cargo run --release
 ```
 
-On Windows you can use `.\run.ps1`.
+On Windows you can use `.\run.ps1`. To package locally, build vendored FFmpeg first (`scripts/build-ffmpeg-macos.sh` / `scripts/build-ffmpeg-windows.ps1`).
 
 ## Platform branches
 
@@ -23,7 +23,7 @@ This repository currently maintains platform-focused branches (`macos`, `windows
 
 - Prefer clear, minimal changes that match existing module layout under `src/`.
 - Do not commit binaries, signing keys, certificates, or personal recordings.
-- Do not bundle or vendor FFmpeg without an explicit licensing review (see `docs/RELEASING.md`).
+- Do not commit opaque FFmpeg binaries; use the pinned LGPL build scripts and provenance under `vendor/ffmpeg/` (see `docs/FFMPEG-DISTRIBUTION.md`).
 
 ## Pull requests
 

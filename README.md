@@ -25,23 +25,34 @@ ZoomBagel records and encodes on your computer. The application does not require
 
 Install from [rustup.rs](https://rustup.rs).
 
-### FFmpeg (required, not bundled)
+### FFmpeg (bundled in packages; PATH fallback for developers)
 
-ZoomBagel shells out to **FFmpeg** on your `PATH` for H.264 / AAC encoding and muxing. We do **not** currently ship FFmpeg inside the app. Install a build that matches your OS, for example:
+Release packages ship a pinned **LGPL** FFmpeg build (tag `n7.1.1`) under app resources. Encoding uses OS hardware encoders only:
+
+| Platform | Video | Audio |
+|----------|-------|-------|
+| macOS | `h264_videotoolbox` | `aac` |
+| Windows | `h264_mf` | `aac` |
+
+**No `libx264`.** See [docs/FFMPEG-DISTRIBUTION.md](docs/FFMPEG-DISTRIBUTION.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+When running from source (`cargo run`) without a packaged Resources tree, ZoomBagel falls back to `ffmpeg` on your `PATH` so local development still works:
 
 ```bash
-# macOS (Homebrew)
+# macOS (Homebrew) — developers only
 brew install ffmpeg
 ```
 
 ```powershell
-# Windows (winget)
+# Windows (winget) — developers only
 winget install --id Gyan.FFmpeg -e
 ```
 
-Verify: `ffmpeg -version`
+To produce the vendored binary used by packaging:
 
-Redistributing FFmpeg binaries has licensing and build-provenance obligations; ZoomBagel will not bundle FFmpeg until those are explicitly reviewed. See [docs/RELEASING.md](docs/RELEASING.md).
+```bash
+./scripts/build-ffmpeg-macos.sh   # or .\scripts\build-ffmpeg-windows.ps1
+```
 
 ### Platform notes
 

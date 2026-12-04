@@ -34,7 +34,7 @@ or publicly mirrored.
 
 ## FFmpeg
 
-Encoding uses an **external FFmpeg** binary on your `PATH`. ZoomBagel does not currently ship FFmpeg. Your FFmpeg build is a separate trust boundary (install it from a source you trust).
+Release packages include a **bundled LGPL FFmpeg** binary built from a pinned upstream tag (see [FFMPEG-DISTRIBUTION.md](FFMPEG-DISTRIBUTION.md)). ZoomBagel runs that binary as a subprocess for encode/mux. Developer builds may fall back to `ffmpeg` on `PATH` when Resources are absent.
 
 ## Reporting vulnerabilities
 
