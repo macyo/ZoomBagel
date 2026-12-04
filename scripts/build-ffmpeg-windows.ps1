@@ -124,10 +124,11 @@ foreach ($candidate in @("C:\msys64\usr\bin\bash.exe", "bash")) {
 }
 if (-not $BashExe) { Write-Error "bash not found for FFmpeg build" }
 
+# Do not use `bash --login` / msys2_shell.cmd here: on GHA that re-runs MSYS
+# first-time setup and then `gcc` cannot link. Plain bash + PATH is enough.
 $env:MSYSTEM = "MINGW64"
 $env:CHERE_INVOKING = "1"
-$TmpShMsys = To-MsysPath $TmpSh
-& $BashExe --login -c "bash '$TmpShMsys'"
+& $BashExe $TmpSh
 if ($LASTEXITCODE -ne 0) { Write-Error "FFmpeg build failed" }
 
 $Built = Join-Path $Prefix "bin\ffmpeg.exe"
