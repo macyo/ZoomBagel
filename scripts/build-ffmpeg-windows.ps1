@@ -102,7 +102,7 @@ make install
 "@
 
 $TmpSh = Join-Path $BuildDir "build.sh"
-Set-Content -Path $TmpSh -Value $ConfigureScript -Encoding UTF8
+[IO.File]::WriteAllText($TmpSh, ($ConfigureScript -replace "`r`n","`n"), [Text.UTF8Encoding]::new($false))
 & bash $TmpSh
 if ($LASTEXITCODE -ne 0) { Write-Error "FFmpeg build failed" }
 
