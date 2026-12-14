@@ -111,8 +111,10 @@ export PATH="/c/msys64/mingw64/bin:/mingw64/bin:/usr/bin:`$PATH"
   --enable-filter=scale,setpts,aresample,anull,null,format \
   --enable-parser=h264,aac \
   --enable-bsf=aac_adtstoasc,extract_extradata
-# Serial archive on Windows avoids truncated object paths in parallel `ar`.
-"`$MAKE_BIN" -j2
+# Keep make serial on Windows/GHA: parallel `ar` truncates object paths
+# (e.g. libavfilter/vf_sc) when a stray C:\mingw64 ar ends up on PATH.
+export PATH="/c/msys64/mingw64/bin:/mingw64/bin:/usr/bin"
+"`$MAKE_BIN" -j1
 "`$MAKE_BIN" install
 "@
 
