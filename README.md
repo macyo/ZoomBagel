@@ -75,8 +75,8 @@ Windows PowerShell helper:
 
 ## Versioning and releases
 
-- Package version lives in `Cargo.toml` (currently **0.1.1**).
-- Public builds are intended to be cut from Git tags such as `v0.1.1`.
+- Package version lives in `Cargo.toml` (currently **0.1.2**).
+- Public builds are intended to be cut from Git tags such as `v0.1.2`.
 - Maintainer checklist: [docs/RELEASING.md](docs/RELEASING.md).
 - Signing / notarization status: [docs/SIGNING.md](docs/SIGNING.md) (credentials are **not** configured in CI yet; packages are **not Developer ID signed or notarized** — macOS may display a security warning; any ad-hoc signature is not a public trust signature).
 

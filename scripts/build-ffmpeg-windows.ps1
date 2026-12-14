@@ -64,15 +64,29 @@ $SrcMsys = To-MsysPath $SrcDir
 $PrefixMsys = To-MsysPath $Prefix
 $BuildMsys = To-MsysPath $BuildDir
 
+# Out-of-tree + MinGW `make` breaks on MSYS `/d/...` SRC_PATH includes.
+# Build in-tree and force MSYS make (`/usr/bin/make`) under MINGW64.
 $ConfigureScript = @"
 set -euo pipefail
-cd '$BuildMsys'
-'$SrcMsys/configure' \
+export MSYSTEM=MINGW64
+export PATH="/mingw64/bin:/usr/bin:`$PATH"
+cd '$SrcMsys'
+# Prefer MSYS make when present; MinGW make is fine for in-tree builds.
+MAKE_BIN="make"
+if [ -x /usr/bin/make ]; then MAKE_BIN=/usr/bin/make; fi
+if [ -f ffbuild/config.mak ] || [ -f config.mak ]; then
+  "`$MAKE_BIN" distclean || true
+fi
+# Prefer the MSYS2 MinGW toolchain (avoid a stray C:\mingw64 on GHA PATH).
+export PATH="/c/msys64/mingw64/bin:/mingw64/bin:/usr/bin:`$PATH"
+# Avoid --disable-everything: with n7.1.1 + h264 it can omit aom_film_grain.o
+# and fail linking (undefined ff_aom_uninit_film_grain_params) on MinGW CI.
+./configure \
   --prefix='$PrefixMsys' \
+  --disable-autodetect \
   --disable-gpl \
   --disable-nonfree \
   --disable-version3 \
-  --disable-autodetect \
   --disable-doc \
   --disable-htmlpages \
   --disable-manpages \
@@ -97,13 +111,32 @@ cd '$BuildMsys'
   --enable-filter=scale,setpts,aresample,anull,null,format \
   --enable-parser=h264,aac \
   --enable-bsf=aac_adtstoasc,extract_extradata
-make -j`$(nproc 2>/dev/null || echo 4)
-make install
+# Serial archive on Windows avoids truncated object paths in parallel `ar`.
+"`$MAKE_BIN" -j2
+"`$MAKE_BIN" install
 "@
 
 $TmpSh = Join-Path $BuildDir "build.sh"
-Set-Content -Path $TmpSh -Value $ConfigureScript -Encoding UTF8
-& bash $TmpSh
+[IO.File]::WriteAllText($TmpSh, ($ConfigureScript -replace "`r`n","`n"), [Text.UTF8Encoding]::new($false))
+
+# Prefer MSYS2 bash directly (avoid msys2_shell.cmd first-time setup on CI).
+$BashExe = $null
+foreach ($candidate in @("C:\msys64\usr\bin\bash.exe", "bash")) {
+    if ($candidate -eq "bash") {
+        $cmd = Get-Command bash -ErrorAction SilentlyContinue
+        if ($cmd) { $BashExe = $cmd.Source; break }
+    } elseif (Test-Path $candidate) {
+        $BashExe = $candidate
+        break
+    }
+}
+if (-not $BashExe) { Write-Error "bash not found for FFmpeg build" }
+
+# Do not use `bash --login` / msys2_shell.cmd here: on GHA that re-runs MSYS
+# first-time setup and then `gcc` cannot link. Plain bash + PATH is enough.
+$env:MSYSTEM = "MINGW64"
+$env:CHERE_INVOKING = "1"
+& $BashExe $TmpSh
 if ($LASTEXITCODE -ne 0) { Write-Error "FFmpeg build failed" }
 
 $Built = Join-Path $Prefix "bin\ffmpeg.exe"

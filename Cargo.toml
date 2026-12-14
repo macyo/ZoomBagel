@@ -1,6 +1,6 @@
 [package]
 name = "zoombagel"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "Cross-platform Loom-style screen recorder with circular webcam overlay"
 authors = ["ZoomBagel"]
@@ -14,7 +14,7 @@ readme = "README.md"
 [package.metadata.packager]
 product-name = "ZoomBagel"
 identifier = "com.macyo.zoombagel"
-version = "0.1.1"
+version = "0.1.2"
 before-packaging-command = "cargo build --release"
 out-dir = "dist"
 icons = ["assets/icon.png"]
