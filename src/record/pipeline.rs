@@ -13,6 +13,15 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+/// Deletes `.zoombagel-tmp` when the recording worker finishes or fails.
+struct TmpDirCleanup(PathBuf);
+
+impl Drop for TmpDirCleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum RecordState {
     Recording,
@@ -139,6 +148,8 @@ fn run_recording(
         .map(|p| p.join(".zoombagel-tmp"))
         .unwrap_or_else(|| PathBuf::from(".zoombagel-tmp"));
     std::fs::create_dir_all(&temp_dir)?;
+    // Remove the whole scratch dir when this recording ends (success, cancel, or error).
+    let _tmp_cleanup = TmpDirCleanup(temp_dir.clone());
     let video_only = temp_dir.join(format!(
         "video-{}.mp4",
         chrono::Local::now().format("%Y%m%d-%H%M%S")

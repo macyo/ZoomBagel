@@ -146,6 +146,27 @@ impl Settings {
         let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
         Ok(self.save_folder.join(format!("zoombagel-{stamp}.mp4")))
     }
+
+    /// Scratch directory for intermediate encode files (next to the save folder).
+    pub fn recording_tmp_dir(&self) -> PathBuf {
+        recording_tmp_dir(&self.save_folder)
+    }
+
+    /// Delete leftover recording scratch files/folder. Safe if missing.
+    pub fn cleanup_recording_tmp(&self) {
+        cleanup_recording_tmp(&self.save_folder);
+    }
+}
+
+pub fn recording_tmp_dir(save_folder: &Path) -> PathBuf {
+    save_folder.join(".zoombagel-tmp")
+}
+
+pub fn cleanup_recording_tmp(save_folder: &Path) {
+    let dir = recording_tmp_dir(save_folder);
+    if dir.is_dir() {
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 fn default_flip_vertical() -> bool {

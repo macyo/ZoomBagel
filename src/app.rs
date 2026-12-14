@@ -47,6 +47,8 @@ impl ZoomBagelApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         let settings = Settings::load();
         let _ = settings.ensure_save_folder();
+        // Clear crash leftovers from a previous run.
+        settings.cleanup_recording_tmp();
 
         let camera_frames: SharedCameraFrame = Arc::new(std::sync::Mutex::new(None));
         let cameras = list_cameras().unwrap_or_default();
@@ -767,6 +769,7 @@ impl eframe::App for ZoomBagelApp {
         if let Some(cam) = self.camera.take() {
             cam.stop();
         }
+        self.settings.cleanup_recording_tmp();
         let _ = self.settings.save();
     }
 }
