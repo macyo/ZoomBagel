@@ -90,7 +90,10 @@ pub enum CaptureTarget {
 struct MacDisplayStream {
     _recorder: xcap::VideoRecorder,
     latest: Arc<Mutex<Option<RgbaImage>>>,
+    /// Monitor top-left in logical points (matches egui bubble coordinates).
     origin: (i32, i32),
+    /// Logical monitor size in points — used with frame pixels to derive scale.
+    logical_size: (u32, u32),
     _drain: JoinHandle<()>,
     stop_tx: Option<mpsc::Sender<()>>,
 }
@@ -110,6 +113,8 @@ impl MacDisplayStream {
             .clone();
         let x = m.x().context("reading monitor x")?;
         let y = m.y().context("reading monitor y")?;
+        let logical_w = m.width().context("reading monitor width")?;
+        let logical_h = m.height().context("reading monitor height")?;
 
         let options = xcap::VideoRecorderOptions::default()
             .fps(fps.clamp(1, 60))
@@ -159,19 +164,27 @@ impl MacDisplayStream {
             _recorder: recorder,
             latest,
             origin: (x, y),
+            logical_size: (logical_w, logical_h),
             _drain: drain,
             stop_tx: Some(stop_tx),
         })
     }
 
-    fn capture_frame(&self) -> Result<(RgbaImage, i32, i32)> {
+    /// Returns `(frame, origin_x, origin_y, scale)` where origin is logical points
+    /// and scale is captured-pixels / logical-points (Retina ≈ 2.0).
+    fn capture_frame(&self) -> Result<(RgbaImage, i32, i32, f32)> {
         let img = self
             .latest
             .lock()
             .map_err(|_| anyhow!("capture lock poisoned"))?
             .clone()
             .ok_or_else(|| anyhow!("no ScreenCaptureKit frame yet"))?;
-        Ok((img, self.origin.0, self.origin.1))
+        let scale = if self.logical_size.0 > 0 {
+            img.width() as f32 / self.logical_size.0 as f32
+        } else {
+            1.0
+        };
+        Ok((img, self.origin.0, self.origin.1, scale))
     }
 }
 
@@ -238,7 +251,13 @@ impl ScreenCapturer {
         }
     }
 
-    pub fn capture_frame(&self) -> Result<(RgbaImage, i32, i32)> {
+    /// Capture one frame.
+    ///
+    /// Returns `(image, origin_x, origin_y, scale)` where origin is the capture
+    /// region's top-left in **logical points** (same space as the bubble window)
+    /// and `scale` is buffer-pixels / logical-points (1.0 on many Windows setups,
+    /// ~2.0 on Retina Macs).
+    pub fn capture_frame(&self) -> Result<(RgbaImage, i32, i32, f32)> {
         match self.target {
             CaptureTarget::Monitor(index) => {
                 #[cfg(target_os = "macos")]
@@ -258,8 +277,14 @@ impl ScreenCapturer {
                         .ok_or_else(|| anyhow!("display {index} not found"))?;
                     let x = m.x().context("reading monitor x")?;
                     let y = m.y().context("reading monitor y")?;
+                    let logical_w = m.width().context("reading monitor width")?;
                     let img = m.capture_image().context("capturing monitor")?;
-                    Ok((img, x, y))
+                    let scale = if logical_w > 0 {
+                        img.width() as f32 / logical_w as f32
+                    } else {
+                        m.scale_factor().unwrap_or(1.0)
+                    };
+                    Ok((img, x, y, scale))
                 }
             }
             CaptureTarget::Window(id) => {
@@ -270,8 +295,14 @@ impl ScreenCapturer {
                     .ok_or_else(|| anyhow!("window {id} not found"))?;
                 let x = w.x().context("reading window x")?;
                 let y = w.y().context("reading window y")?;
+                let logical_w = w.width().context("reading window width")?;
                 let img = w.capture_image().context("capturing window")?;
-                Ok((img, x, y))
+                let scale = if logical_w > 0 {
+                    img.width() as f32 / logical_w as f32
+                } else {
+                    1.0
+                };
+                Ok((img, x, y, scale))
             }
         }
     }
@@ -279,13 +310,26 @@ impl ScreenCapturer {
     pub fn size_hint(&self) -> Result<(u32, u32)> {
         match self.target {
             CaptureTarget::Monitor(index) => {
+                #[cfg(target_os = "macos")]
+                if let Some(stream) = self.mac_stream.as_ref() {
+                    // Prefer a real captured frame size (physical pixels).
+                    if let Ok(guard) = stream.latest.lock() {
+                        if let Some(img) = guard.as_ref() {
+                            return Ok((img.width(), img.height()));
+                        }
+                    }
+                }
                 let monitors = xcap::Monitor::all()?;
                 let m = monitors
                     .get(index)
                     .ok_or_else(|| anyhow!("display {index} not found"))?;
+                let w = m.width().context("reading monitor width")?;
+                let h = m.height().context("reading monitor height")?;
+                // xcap width/height are logical points; capture buffers are pixels.
+                let scale = m.scale_factor().unwrap_or(1.0).max(0.01);
                 Ok((
-                    m.width().context("reading monitor width")?,
-                    m.height().context("reading monitor height")?,
+                    ((w as f32) * scale).round() as u32,
+                    ((h as f32) * scale).round() as u32,
                 ))
             }
             CaptureTarget::Window(id) => {
@@ -294,9 +338,17 @@ impl ScreenCapturer {
                     .into_iter()
                     .find(|w| w.id().ok() == Some(id))
                     .ok_or_else(|| anyhow!("window {id} not found"))?;
+                let lw = w.width().context("reading window width")?;
+                let lh = w.height().context("reading window height")?;
+                // Best-effort: match the monitor scale under the window.
+                let scale = xcap::Monitor::from_point(w.x().unwrap_or(0), w.y().unwrap_or(0))
+                    .ok()
+                    .and_then(|m| m.scale_factor().ok())
+                    .unwrap_or(1.0)
+                    .max(0.01);
                 Ok((
-                    w.width().context("reading window width")?,
-                    w.height().context("reading window height")?,
+                    ((lw as f32) * scale).round() as u32,
+                    ((lh as f32) * scale).round() as u32,
                 ))
             }
         }
