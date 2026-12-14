@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-14
+
+### Fixed
+
+- Webcam bubble position/size in recordings on HiDPI displays (Retina Macs and scaled Windows desktops).
+- macOS DMG packaging: ad-hoc-sign the `.app` **before** creating the disk image so Gatekeeper/TCC see a stable `com.macyo.zoombagel` identity (fixes private-test failures from the first v0.1.0 DMG).
+
 ## [0.1.0] - 2026-12-04
 
 First public tagged release with bundled LGPL FFmpeg.
@@ -19,5 +26,6 @@ First public tagged release with bundled LGPL FFmpeg.
 - Release packaging scaffolding (`cargo-packager`), CI/release workflows, and trust documentation.
 - Bundled LGPL FFmpeg (`n7.1.1`) in packages; VideoToolbox / Media Foundation only (no libx264).
 
-[Unreleased]: https://github.com/macyo/ZoomBagel/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/macyo/ZoomBagel/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/macyo/ZoomBagel/releases/tag/v0.1.1
 [0.1.0]: https://github.com/macyo/ZoomBagel/releases/tag/v0.1.0
