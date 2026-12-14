@@ -114,11 +114,21 @@ pub fn show_bubble_viewport(
                 let image_size = Vec2::splat(diameter);
                 let diameter_px = diameter.round() as u32;
 
+                // While dragging, keep the last webcam texture (frozen). The stroked
+                // placeholder ring was getting clipped by the HWND edges mid-move.
                 let response = if *dragging {
-                    let (rect, response) =
-                        ui.allocate_exact_size(image_size, Sense::click_and_drag());
-                    draw_drag_placeholder(ui, rect, ring);
-                    response
+                    let tex_id = bubble_paint_cache()
+                        .lock()
+                        .ok()
+                        .and_then(|c| c.texture.as_ref().map(|t| t.id()));
+                    if let Some(tex_id) = tex_id {
+                        ui.image((tex_id, image_size))
+                    } else {
+                        let (rect, response) =
+                            ui.allocate_exact_size(image_size, Sense::click_and_drag());
+                        draw_drag_placeholder(ui, rect, ring);
+                        response
+                    }
                 } else {
                     let cam = camera_frames.lock().ok().and_then(|g| g.clone());
                     let color =
@@ -267,12 +277,15 @@ pub fn show_bubble_viewport(
 fn draw_drag_placeholder(ui: &egui::Ui, rect: egui::Rect, ring: &RingSettings) {
     let painter = ui.painter_at(rect);
     let center = rect.center();
-    let outer_r = (rect.width().min(rect.height()) * 0.5) - 0.5;
+    // Inset enough that stroke + AA stay inside the HWND; flush radii get clipped
+    // on the sides while Windows is dragging the window.
+    let pad = 2.5;
+    let outer_r = (rect.width().min(rect.height()) * 0.5) - pad;
     let thickness = ring.thickness.clamp(3.0, outer_r * 0.3);
     let fill = Color32::from_rgba_unmultiplied(52, 52, 56, 200);
     let stroke = Color32::from_rgb(170, 170, 175);
 
-    painter.circle_filled(center, outer_r, fill);
+    painter.circle_filled(center, outer_r.max(1.0), fill);
     painter.circle_stroke(
         center,
         (outer_r - thickness * 0.5).max(1.0),

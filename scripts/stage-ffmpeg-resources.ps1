@@ -14,6 +14,26 @@ $Bin = Join-Path $Bundle "resources\bin"
 New-Item -ItemType Directory -Force -Path $Bin | Out-Null
 Copy-Item -Force $Src (Join-Path $Bin "ffmpeg.exe")
 
+# MinGW-built ffmpeg.exe needs winpthread at runtime (same folder).
+$VendorDir = Split-Path $Src
+$WinPthread = Join-Path $VendorDir "libwinpthread-1.dll"
+if (-not (Test-Path $WinPthread)) {
+    foreach ($candidate in @(
+        "C:\msys64\mingw64\bin\libwinpthread-1.dll",
+        "D:\a\_temp\msys64\mingw64\bin\libwinpthread-1.dll"
+    )) {
+        if (Test-Path $candidate) {
+            Copy-Item -Force $candidate $WinPthread
+            break
+        }
+    }
+}
+if (Test-Path $WinPthread) {
+    Copy-Item -Force $WinPthread (Join-Path $Bin "libwinpthread-1.dll")
+} else {
+    Write-Warning "libwinpthread-1.dll not found; bundled ffmpeg.exe may fail to start on clean machines"
+}
+
 $Notices = Join-Path $Root "THIRD_PARTY_NOTICES.md"
 if (Test-Path $Notices) {
     Copy-Item -Force $Notices (Join-Path $Bundle "THIRD_PARTY_NOTICES.md")

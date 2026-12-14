@@ -99,6 +99,16 @@ if [[ ! -f "$BUILT" ]]; then
 fi
 cp -f "$BUILT" "$OUT_DIR/ffmpeg.exe"
 
+# Ship MinGW runtime DLL beside ffmpeg.exe (required on machines without MSYS2 on PATH).
+for dll in libwinpthread-1.dll; do
+  for dir in /mingw64/bin /c/msys64/mingw64/bin; do
+    if [[ -f "$dir/$dll" ]]; then
+      cp -f "$dir/$dll" "$OUT_DIR/$dll"
+      break
+    fi
+  done
+done
+
 if [[ -f "$SRC_DIR/COPYING.LGPLv2.1" ]]; then
   cp -f "$SRC_DIR/COPYING.LGPLv2.1" "$ROOT/vendor/ffmpeg/COPYING.LGPLv2.1"
 fi
