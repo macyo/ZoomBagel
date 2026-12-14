@@ -79,9 +79,10 @@ if [ -f ffbuild/config.mak ] || [ -f config.mak ]; then
 fi
 # Prefer the MSYS2 MinGW toolchain (avoid a stray C:\mingw64 on GHA PATH).
 export PATH="/c/msys64/mingw64/bin:/mingw64/bin:/usr/bin:`$PATH"
+# Avoid --disable-everything: with n7.1.1 + h264 it can omit aom_film_grain.o
+# and fail linking (undefined ff_aom_uninit_film_grain_params) on MinGW CI.
 ./configure \
   --prefix='$PrefixMsys' \
-  --disable-everything \
   --disable-autodetect \
   --disable-gpl \
   --disable-nonfree \
@@ -91,6 +92,8 @@ export PATH="/c/msys64/mingw64/bin:/mingw64/bin:/usr/bin:`$PATH"
   --disable-manpages \
   --disable-podpages \
   --disable-txtpages \
+  --disable-ffplay \
+  --disable-ffprobe \
   --disable-network \
   --disable-debug \
   --enable-ffmpeg \
