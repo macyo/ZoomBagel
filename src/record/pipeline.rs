@@ -200,7 +200,7 @@ fn run_recording(
             .unwrap_or([80.0, 80.0]);
 
         match capturer.capture_frame() {
-            Ok((mut frame, origin_x, origin_y)) => {
+            Ok((mut frame, origin_x, origin_y, scale)) => {
                 let cam = config
                     .camera_frames
                     .lock()
@@ -213,6 +213,7 @@ fn run_recording(
                         bubble,
                         origin_x,
                         origin_y,
+                        scale,
                         &ring,
                         mirror,
                         flip_vertical,
@@ -290,6 +291,7 @@ fn compose_onto(
     bubble_pos: [f32; 2],
     origin_x: i32,
     origin_y: i32,
+    scale: f32,
     ring: &RingSettings,
     mirror: bool,
     flip_vertical: bool,
@@ -301,6 +303,7 @@ fn compose_onto(
         bubble_pos[1],
         origin_x,
         origin_y,
+        scale,
         ring,
         mirror,
         flip_vertical,

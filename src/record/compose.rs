@@ -4,7 +4,9 @@ use image::{Rgba, RgbaImage};
 /// Composite a circular webcam (with ring) onto a screen frame.
 ///
 /// `bubble_screen_x/y` are the top-left of the bubble window in virtual-desktop
-/// coordinates. `capture_origin_x/y` is the top-left of the captured region.
+/// **logical points** (egui/winit). `capture_origin_x/y` is the capture region's
+/// top-left in the same logical space. `scale` is pixels-per-point for the
+/// captured buffer (Retina often 2.0) so the bubble lands on the correct pixels.
 pub fn compose_frame(
     screen: &mut RgbaImage,
     webcam: &RgbaImage,
@@ -12,17 +14,24 @@ pub fn compose_frame(
     bubble_screen_y: f32,
     capture_origin_x: i32,
     capture_origin_y: i32,
+    scale: f32,
     ring: &RingSettings,
     mirror: bool,
     flip_vertical: bool,
 ) {
-    let diameter = ring.diameter.max(40.0);
-    let thickness = ring.thickness.clamp(1.0, diameter / 4.0);
+    let scale = if scale.is_finite() && scale > 0.01 {
+        scale
+    } else {
+        1.0
+    };
+    // Diameter / position are logical points; the screen buffer is physical pixels.
+    let diameter = ring.diameter.max(40.0) * scale;
+    let thickness = ring.thickness.clamp(1.0, ring.diameter.max(40.0) / 4.0) * scale;
     let outer_r = diameter / 2.0;
     let inner_r = (outer_r - thickness).max(1.0);
 
-    let dest_x = bubble_screen_x - capture_origin_x as f32;
-    let dest_y = bubble_screen_y - capture_origin_y as f32;
+    let dest_x = (bubble_screen_x - capture_origin_x as f32) * scale;
+    let dest_y = (bubble_screen_y - capture_origin_y as f32) * scale;
     let cx = dest_x + outer_r;
     let cy = dest_y + outer_r;
 
