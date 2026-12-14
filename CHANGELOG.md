@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-14
+
+### Fixed
+
+- Windows release CI: build LGPL FFmpeg under the `msys2` shell so MinGW `make`/`gcc`/`ar` are used instead of Strawberry Perl / missing `make` on the default pwsh PATH.
+
 ## [0.1.4] - 2026-12-14
 
 ### Fixed
@@ -44,7 +50,8 @@ First public tagged release with bundled LGPL FFmpeg.
 - Release packaging scaffolding (`cargo-packager`), CI/release workflows, and trust documentation.
 - Bundled LGPL FFmpeg (`n7.1.1`) in packages; VideoToolbox / Media Foundation only (no libx264).
 
-[Unreleased]: https://github.com/macyo/ZoomBagel/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/macyo/ZoomBagel/compare/v0.1.5...HEAD
+[0.1.5]: https://github.com/macyo/ZoomBagel/releases/tag/v0.1.5
 [0.1.4]: https://github.com/macyo/ZoomBagel/releases/tag/v0.1.4
 [0.1.3]: https://github.com/macyo/ZoomBagel/releases/tag/v0.1.3
 [0.1.2]: https://github.com/macyo/ZoomBagel/releases/tag/v0.1.2

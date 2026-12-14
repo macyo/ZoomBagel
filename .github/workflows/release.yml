@@ -159,18 +159,10 @@ jobs:
             diffutils
 
       - name: Build pinned LGPL FFmpeg (n7.1.1)
-        shell: pwsh
-        run: |
-          # Prefer MSYS2 MinGW only — a stray C:\mingw64 on GHA PATH breaks `ar`.
-          $rest = @(
-            $env:Path -split ';' |
-              Where-Object { $_ -and ($_ -notmatch '(?i)^C:\\mingw64(\\|$)') }
-          ) -join ';'
-          $env:Path = "C:\msys64\mingw64\bin;C:\msys64\usr\bin;$rest"
-          Write-Host "ar -> $((Get-Command ar -ErrorAction SilentlyContinue).Source)"
-          Write-Host "gcc -> $((Get-Command gcc -ErrorAction SilentlyContinue).Source)"
-          Write-Host "make -> $((Get-Command make -ErrorAction SilentlyContinue).Source)"
-          .\scripts\build-ffmpeg-windows.ps1
+        # Must use the setup-msys2 shell: pwsh PATH still prefers Strawberry
+        # Perl's ar/gcc and often has no make, which breaks the MinGW build.
+        shell: msys2 {0}
+        run: ./scripts/build-ffmpeg-windows.sh
 
       - name: Package NSIS installer (fail if FFmpeg missing)
         run: .\scripts\package-windows.ps1
