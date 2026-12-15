@@ -9,15 +9,22 @@ mod settings;
 
 use app::ZoomBagelApp;
 use eframe::egui;
+use std::sync::Arc;
 
 fn main() -> eframe::Result<()> {
+    // Without this, eframe injects the default egui “e” icon into the taskbar /
+    // Dock while the process is running (installer/.ico only show when quit).
+    let app_icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+        .expect("assets/icon.png must be a valid PNG");
+
     // macOS: transparent root GL so the bubble corners are true alpha.
-    // Windows: keep the root opaque - transparent + multi-viewport caused an
+    // Windows: keep the root opaque — transparent + multi-viewport caused an
     // endless DWM window cascade on some machines.
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("ZoomBagel")
         .with_inner_size([440.0, 720.0])
-        .with_min_inner_size([380.0, 560.0]);
+        .with_min_inner_size([380.0, 560.0])
+        .with_icon(Arc::new(app_icon));
     if cfg!(target_os = "macos") {
         viewport = viewport.with_transparent(true);
     }

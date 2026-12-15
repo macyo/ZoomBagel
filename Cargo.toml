@@ -17,7 +17,8 @@ identifier = "com.macyo.zoombagel"
 version = "0.1.5"
 before-packaging-command = "cargo build --release"
 out-dir = "dist"
-icons = ["assets/icon.png"]
+# Windows NSIS/exe prefer .ico; PNG is runtime + packager fallback.
+icons = ["assets/icon.ico", "assets/icon.png"]
 copyright = "Copyright (c) 2026 ZoomBagel contributors"
 category = "Utility"
 description = "Local-first screen recorder with a circular webcam bubble"
@@ -35,6 +36,9 @@ info-plist-path = "assets/macos/Info.plist"
 [package.metadata.packager.windows]
 # NSIS installer; Authenticode signing is a separate post-step (docs/SIGNING.md).
 allow-downgrades = true
+
+[package.metadata.packager.nsis]
+installer-icon = "assets/icon.ico"
 
 [dependencies]
 anyhow = "1"
