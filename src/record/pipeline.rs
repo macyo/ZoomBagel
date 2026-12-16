@@ -1,32 +1,67 @@
-use crate::capture::audio::MicCapture;
+use crate::capture::audio::{MicCapture, SharedAudioLevels};
 use crate::capture::camera::SharedCameraFrame;
 use crate::capture::screen::{CaptureTarget, ScreenCapturer};
 use crate::record::compose::compose_frame;
 use crate::record::ffmpeg::{
-    compute_output_size, mux_av, retimestamp_video, rgba_to_rgb24_scaled, VideoEncoder, WavWriter,
+    compute_output_size, mux_av, rgba_to_rgb24_scaled, VideoEncoder, WavWriter,
 };
-use crate::settings::{RingSettings, Settings};
-use anyhow::{Context, Result};
-use std::path::PathBuf;
+use crate::settings::Settings;
+use anyhow::{bail, Context, Result};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-/// Deletes `.zoombagel-tmp` when the recording worker finishes or fails.
-struct TmpDirCleanup(PathBuf);
+/// Only files belonging to this take are eligible for cleanup.
+struct Take(PathBuf);
 
-impl Drop for TmpDirCleanup {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+impl Take {
+    fn create(folder: &Path) -> Result<Self> {
+        let root = crate::settings::recording_tmp_dir(folder);
+        fs::create_dir_all(&root)?;
+        let path = root.join(format!(
+            "take-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        fs::create_dir(&path)?;
+        Ok(Self(path))
     }
+
+    fn cleanup(&self) {
+        for name in ["video.mp4", "audio.wav", "export.mp4"] {
+            let _ = fs::remove_file(self.0.join(name));
+        }
+        let _ = fs::remove_dir(&self.0);
+        if let Some(root) = self.0.parent() {
+            let _ = fs::remove_dir(root);
+        }
+    }
+}
+
+// Publish only a finished MP4. Hard links avoid overwrites and a second copy.
+// FAT/exFAT require a create-new copy instead.
+fn publish(source: &Path, output: &Path) -> Result<()> {
+    if fs::hard_link(source, output).is_ok() {
+        return Ok(());
+    }
+    let mut input = fs::File::open(source)?;
+    let mut dest = fs::File::create_new(output)?;
+    if let Err(err) = std::io::copy(&mut input, &mut dest).and_then(|_| dest.sync_all()) {
+        drop(dest);
+        let _ = fs::remove_file(output);
+        return Err(err.into());
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
 pub enum RecordState {
     Recording,
     Finalizing,
-    Done(PathBuf),
+    Done(PathBuf, Option<String>),
     Cancelled,
     Error(String),
 }
@@ -46,6 +81,7 @@ pub struct RecordConfig {
     pub output: PathBuf,
     pub fps: u32,
     pub settings: Settings,
+    pub audio_levels: SharedAudioLevels,
     pub camera_frames: SharedCameraFrame,
     /// Live bubble position — updated when the user drags during recording.
     pub bubble_pos: SharedBubblePos,
@@ -64,10 +100,12 @@ impl Recorder {
         let join = thread::Builder::new()
             .name("zoombagel-record".into())
             .spawn(move || {
-                let result = run_recording(config, stop_c, discard_c, Arc::clone(&state_c));
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
+                    run_recording(config, stop_c, discard_c, Arc::clone(&state_c))
+                )).unwrap_or_else(|_| Err(anyhow::anyhow!("Recording interrupted. Check .zoombagel-tmp in your save folder for recovery files.")));
                 let mut guard = state_c.lock().unwrap();
                 match result {
-                    Ok(Some(path)) => *guard = RecordState::Done(path),
+                    Ok(Some((path, warning))) => *guard = RecordState::Done(path, warning),
                     Ok(None) => *guard = RecordState::Cancelled,
                     Err(err) => *guard = RecordState::Error(format!("{err:#}")),
                 }
@@ -136,187 +174,281 @@ fn run_recording(
     stop: Arc<AtomicBool>,
     discard: Arc<AtomicBool>,
     state: Arc<Mutex<RecordState>>,
-) -> Result<Option<PathBuf>> {
-    let capturer = ScreenCapturer::new(config.target, config.fps)
-        .context("starting screen capturer")?;
-    let (src_w, src_h) = capturer.size_hint().unwrap_or((1920, 1080));
+) -> Result<Option<(PathBuf, Option<String>)>> {
+    let folder = config.output.parent().context("Missing output folder")?;
+    let take = Take::create(folder).context("Creating recording workspace")?;
+    match capture_take(config, &stop, &discard, state, &take) {
+        Ok(result) => {
+            take.cleanup();
+            Ok(result)
+        }
+        Err(_) if discard.load(Ordering::SeqCst) => {
+            take.cleanup();
+            Ok(None)
+        }
+        Err(err) => {
+            if take
+                .0
+                .join("video.mp4")
+                .metadata()
+                .is_ok_and(|m| m.len() > 0)
+                || take
+                    .0
+                    .join("audio.wav")
+                    .metadata()
+                    .is_ok_and(|m| m.len() > 44)
+            {
+                Err(err.context(format!("Recovery files kept at {}", take.0.display())))
+            } else {
+                take.cleanup();
+                Err(err)
+            }
+        }
+    }
+}
+
+// Audio is the clock. Missing video slots hold the preceding image locally,
+// so a slow capture cannot shift the timing of the entire recording.
+fn frame_count(samples: u64, rate: u64, fps: u32) -> u64 {
+    (samples * u64::from(fps)).div_ceil(rate)
+}
+
+fn capture_take(
+    config: RecordConfig,
+    stop: &AtomicBool,
+    discard: &AtomicBool,
+    state: Arc<Mutex<RecordState>>,
+    take: &Take,
+) -> Result<Option<(PathBuf, Option<String>)>> {
+    let capturer =
+        ScreenCapturer::new(config.target, config.fps).context("Starting screen capture")?;
+    let initial = capturer
+        .capture_frame()
+        .context("Source unavailable. Refresh sources and select it again")?;
+    let (src_w, src_h) = initial.0.dimensions();
     let (out_w, out_h) = compute_output_size(src_w, src_h, config.settings.quality);
-
-    let temp_dir = config
-        .output
-        .parent()
-        .map(|p| p.join(".zoombagel-tmp"))
-        .unwrap_or_else(|| PathBuf::from(".zoombagel-tmp"));
-    std::fs::create_dir_all(&temp_dir)?;
-    // Remove the whole scratch dir when this recording ends (success, cancel, or error).
-    let _tmp_cleanup = TmpDirCleanup(temp_dir.clone());
-    let video_only = temp_dir.join(format!(
-        "video-{}.mp4",
-        chrono::Local::now().format("%Y%m%d-%H%M%S")
-    ));
-    let wav_path = temp_dir.join(format!(
-        "audio-{}.wav",
-        chrono::Local::now().format("%Y%m%d-%H%M%S")
-    ));
-
+    let mut first = Some(initial);
     let mut encoder = VideoEncoder::start(
-        &video_only,
+        &take.0.join("video.mp4"),
         out_w,
         out_h,
         config.fps,
         config.settings.quality,
     )?;
-
-    let mic_name = config.settings.selected_mic.as_deref();
-    let mic = MicCapture::start(mic_name);
-    let mut wav = match &mic {
-        Ok(m) => Some(WavWriter::create(&wav_path, m.sample_rate, m.channels)?),
-        Err(err) => {
-            eprintln!("[zoombagel] mic unavailable, recording silent video: {err:#}");
-            None
-        }
-    };
-
-    let frame_interval = Duration::from_secs_f64(1.0 / config.fps as f64);
-    let ring = config.settings.ring.clone();
-    let mirror = config.settings.mirror_webcam;
-    let flip_vertical = config.settings.flip_vertical;
-
-    let record_started = Instant::now();
-    let mut frames_written: u64 = 0;
-
+    let mic = MicCapture::start(config.settings.selected_mic.as_deref(), config.audio_levels)
+        .context("Cannot start microphone. Check permissions or select another input")?;
+    let rate = u64::from(mic.sample_rate) * u64::from(mic.channels);
+    let mut wav = WavWriter::create(&take.0.join("audio.wav"), mic.sample_rate, mic.channels)?;
+    let mut samples = 0u64;
+    let mut frames = 0u64;
+    let mut previous = Vec::new();
+    let mut last_audio = Instant::now();
+    let mut failures = 0;
+    let mut warning = None;
+    let mut missed_camera = false;
+    let interval = Duration::from_secs_f64(1.0 / config.fps as f64);
     while !stop.load(Ordering::SeqCst) {
-        // Pace against wall clock so we don't intentionally exceed target fps.
-        // If capture is slower than target, we simply write fewer frames and retimestamp later.
-        if frames_written > 0 {
-            let due = record_started + frame_interval.saturating_mul(frames_written as u32);
-            let now = Instant::now();
-            if now < due {
-                thread::sleep(due - now);
-            }
+        let tick = Instant::now();
+        for chunk in mic.rx.try_iter() {
+            wav.write_samples_f32(&chunk)?;
+            samples += chunk.len() as u64;
+            last_audio = Instant::now();
         }
-
-        // Drain mic continuously (real-time).
-        if let (Ok(m), Some(w)) = (&mic, wav.as_mut()) {
-            while let Ok(samples) = m.rx.try_recv() {
-                w.write_samples_f32(&samples)?;
-            }
+        if mic.failed() || last_audio.elapsed() > Duration::from_secs(2) {
+            warning = Some(
+                "Microphone stopped delivering audio. Check the device and permissions.".into(),
+            );
+            break;
         }
-
-        // Read the latest drag position each frame (follows the bubble while recording).
-        let bubble = config
-            .bubble_pos
-            .lock()
-            .map(|g| *g)
-            .unwrap_or([80.0, 80.0]);
-
-        match capturer.capture_frame() {
-            Ok((mut frame, origin_x, origin_y, scale)) => {
-                let cam = config
-                    .camera_frames
-                    .lock()
-                    .ok()
-                    .and_then(|g| g.clone());
-                if let Some(cam_frame) = cam.as_ref() {
-                    compose_onto(
-                        &mut frame,
-                        cam_frame,
-                        bubble,
-                        origin_x,
-                        origin_y,
-                        scale,
-                        &ring,
-                        mirror,
-                        flip_vertical,
-                    );
+        let due = frame_count(samples, rate, config.fps);
+        if due.saturating_sub(frames) > 2 * u64::from(config.fps) {
+            warning = Some("Video encoding fell behind. Try a lower quality setting.".into());
+            break;
+        }
+        if frames > 0 && due <= frames {
+            thread::sleep(Duration::from_millis(3));
+            continue;
+        }
+        let frame = match first.take() {
+            Some(frame) => Ok(frame),
+            None => capturer.capture_frame(),
+        };
+        match frame {
+            Ok((mut frame, x, y, scale)) => {
+                failures = 0;
+                if config.settings.show_bubble {
+                    let pos = *config.bubble_pos.lock().unwrap();
+                    let cam = config.camera_frames.lock().unwrap().clone();
+                    missed_camera |= cam.is_none();
+                    if let Some(cam) = cam {
+                        compose_frame(
+                            &mut frame,
+                            &cam,
+                            pos[0],
+                            pos[1],
+                            x,
+                            y,
+                            scale,
+                            &config.settings.ring,
+                            config.settings.mirror_webcam,
+                            config.settings.flip_vertical,
+                        );
+                    }
                 }
-                let rgb = rgba_to_rgb24_scaled(&frame, out_w, out_h);
-                encoder.write_rgb_frame(&rgb)?;
-                frames_written += 1;
+                while frames + 1 < due && !previous.is_empty() {
+                    encoder.write_rgb_frame(&previous)?;
+                    frames += 1;
+                }
+                previous = rgba_to_rgb24_scaled(&frame, out_w, out_h);
+                encoder.write_rgb_frame(&previous)?;
+                frames += 1;
             }
             Err(err) => {
-                eprintln!("[zoombagel] capture frame failed: {err:#}");
+                failures += 1;
+                if failures >= 5 {
+                    warning = Some(format!(
+                        "Capture stopped. The source may have closed: {err:#}"
+                    ));
+                    break;
+                }
+                thread::sleep(Duration::from_millis(100));
+                continue;
             }
         }
+        thread::sleep(interval.saturating_sub(tick.elapsed()));
     }
-
-    // Final mic drain
-    if let (Ok(m), Some(w)) = (&mic, wav.as_mut()) {
-        m.stop();
-        thread::sleep(Duration::from_millis(50));
-        while let Ok(samples) = m.rx.try_recv() {
-            w.write_samples_f32(&samples)?;
-        }
+    *state.lock().unwrap() = RecordState::Finalizing;
+    for chunk in mic.stop().try_iter() {
+        wav.write_samples_f32(&chunk)?;
+        samples += chunk.len() as u64;
     }
-
+    let audio = wav.finish()?;
     if discard.load(Ordering::SeqCst) {
-        let _ = encoder.finish();
-        if let Some(w) = wav.take() {
-            let audio_path = w.finish()?;
-            let _ = std::fs::remove_file(audio_path);
-        }
-        let _ = std::fs::remove_file(&video_only);
-        let _ = std::fs::remove_file(&wav_path);
         return Ok(None);
     }
-
-    let elapsed = record_started.elapsed().as_secs_f64().max(0.001);
-    let claimed_fps = config.fps as f64;
-    let actual_fps = frames_written as f64 / elapsed;
-
-    if let Ok(mut g) = state.lock() {
-        *g = RecordState::Finalizing;
+    if samples == 0 || frames == 0 {
+        bail!(
+            "{}",
+            warning.as_deref().unwrap_or(
+                "No audio or video captured. Check microphone permissions and the capture source."
+            )
+        );
     }
-
-    let video_path = encoder.finish()?;
-    let timed_video = temp_dir.join(format!(
-        "timed-{}.mp4",
-        chrono::Local::now().format("%Y%m%d-%H%M%S")
-    ));
-    retimestamp_video(&video_path, &timed_video, claimed_fps, actual_fps)?;
-    let _ = std::fs::remove_file(&video_path);
-
-    let final_path = config.output.clone();
-
-    if let Some(w) = wav.take() {
-        let audio_path = w.finish()?;
-        mux_av(
-            &timed_video,
-            &audio_path,
-            &final_path,
-            config.settings.quality,
-        )?;
-        let _ = std::fs::remove_file(&audio_path);
-    } else {
-        std::fs::copy(&timed_video, &final_path)
-            .with_context(|| format!("copying {}", timed_video.display()))?;
+    let total = frame_count(samples, rate, config.fps);
+    while frames < total {
+        encoder.write_rgb_frame(&previous)?;
+        frames += 1;
     }
-    let _ = std::fs::remove_file(&timed_video);
-
-    Ok(Some(final_path))
+    let video = encoder.finish()?;
+    let staged = take.0.join("export.mp4");
+    mux_av(&video, &audio, &staged, config.settings.quality)?;
+    publish(&staged, &config.output)
+        .with_context(|| format!("Cannot save {}", config.output.display()))?;
+    if missed_camera && warning.is_none() {
+        warning = Some("Webcam was unavailable for part or all of this recording.".into());
+    }
+    Ok(Some((config.output, warning)))
 }
 
-fn compose_onto(
-    screen: &mut image::RgbaImage,
-    webcam: &image::RgbaImage,
-    bubble_pos: [f32; 2],
-    origin_x: i32,
-    origin_y: i32,
-    scale: f32,
-    ring: &RingSettings,
-    mirror: bool,
-    flip_vertical: bool,
-) {
-    compose_frame(
-        screen,
-        webcam,
-        bubble_pos[0],
-        bubble_pos[1],
-        origin_x,
-        origin_y,
-        scale,
-        ring,
-        mirror,
-        flip_vertical,
-    );
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn audio_clock_preserves_timing_across_stalls() {
+        let rate = 48000 * 2;
+        assert_eq!(frame_count(0, rate, 30), 0);
+        assert_eq!(frame_count(3200, rate, 30), 1);
+        assert_eq!(frame_count(rate / 2, rate, 30), 15);
+        assert_eq!(frame_count(rate * 3600, rate, 30), 108000);
+    }
+
+    #[test]
+    fn interrupted_wav_has_recoverable_header() {
+        let dir = std::env::temp_dir().join(format!("zb-wav-{}", std::process::id()));
+        let take = Take::create(&dir).unwrap();
+        let audio = take.0.join("audio.wav");
+        let mut wav = WavWriter::create(&audio, 48000, 1).unwrap();
+        wav.write_samples_f32(&[0.0; 480]).unwrap();
+        drop(wav);
+        let bytes = fs::read(audio).unwrap();
+        assert_eq!(&bytes[40..44], &960u32.to_le_bytes());
+        assert_eq!(bytes.len(), 1004);
+        take.cleanup();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires the platform FFmpeg encoder and ffprobe"]
+    fn encode_and_check_av() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("zb-encode-{}", std::process::id()));
+        let take = Take::create(&dir)?;
+        let quality = crate::settings::Quality::Medium;
+        let mut video = VideoEncoder::start(&take.0.join("video.mp4"), 640, 360, 30, quality)?;
+        let mut wav = WavWriter::create(&take.0.join("audio.wav"), 48000, 1)?;
+        let mut frames = 0;
+        let mut samples = 0;
+        for n in [1600, 3200, 16000, 27200, 48000] {
+            let sound: Vec<_> = (samples..samples + n)
+                .map(|i| (i as f32 * 0.05).sin() * 0.1)
+                .collect();
+            wav.write_samples_f32(&sound)?;
+            samples += n;
+            while frames < frame_count(samples, 48000, 30) {
+                video.write_rgb_frame(&vec![frames as u8; 640 * 360 * 3])?;
+                frames += 1;
+            }
+        }
+        let staged = take.0.join("export.mp4");
+        mux_av(&video.finish()?, &wav.finish()?, &staged, quality)?;
+        let result = std::process::Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_name,duration,nb_frames",
+                "-of",
+                "json",
+            ])
+            .arg(&staged)
+            .output()?;
+        assert!(result.status.success());
+        let probe: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+        println!("{probe}");
+        let streams = probe["streams"].as_array().unwrap();
+        assert_eq!(streams.len(), 2);
+        assert_eq!(streams[0]["codec_name"], "h264");
+        assert_eq!(streams[0]["nb_frames"], "60");
+        assert_eq!(streams[1]["codec_name"], "aac");
+        for stream in streams {
+            let duration = stream["duration"].as_str().unwrap().parse::<f64>()?;
+            assert!((duration - 2.0).abs() < 0.04);
+        }
+        take.cleanup();
+        fs::remove_dir(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn cleanup_preserves_other_takes_and_existing_output() {
+        let dir = std::env::temp_dir().join(format!(
+            "zb-test-{}",
+            chrono::Utc::now().timestamp_nanos_opt().unwrap()
+        ));
+        let failed = Take::create(&dir).unwrap();
+        let saved = Take::create(&dir).unwrap();
+        let audio = failed.0.join("audio.wav");
+        let source = saved.0.join("export.mp4");
+        let output = dir.join("final.mp4");
+        fs::write(&audio, b"recovery").unwrap();
+        fs::write(&source, b"finished").unwrap();
+        publish(&source, &output).unwrap();
+        assert!(publish(&audio, &output).is_err());
+        saved.cleanup();
+        assert_eq!(fs::read(&output).unwrap(), b"finished");
+        assert_eq!(fs::read(audio).unwrap(), b"recovery");
+        failed.cleanup();
+        assert!(!crate::settings::recording_tmp_dir(&dir).exists());
+        fs::remove_file(output).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 }

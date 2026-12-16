@@ -50,6 +50,10 @@ impl CameraHandle {
         })
     }
 
+    pub fn finished(&self) -> bool {
+        self.join.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
     pub fn stop(mut self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(join) = self.join.take() {
@@ -67,31 +71,35 @@ impl Drop for CameraHandle {
     }
 }
 
-fn camera_loop(
-    device_index: u32,
-    frame: SharedCameraFrame,
-    stop: Arc<AtomicBool>,
-) -> Result<()> {
+fn camera_loop(device_index: u32, frame: SharedCameraFrame, stop: Arc<AtomicBool>) -> Result<()> {
     let index = CameraIndex::Index(device_index);
     let requested =
         RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
     let mut camera = Camera::new(index, requested).context("opening camera")?;
     camera.open_stream().context("starting camera stream")?;
 
+    let mut failures = 0;
     while !stop.load(Ordering::SeqCst) {
-        match camera.frame() {
-            Ok(buffer) => match buffer.decode_image::<RgbFormat>() {
-                Ok(rgb) => {
-                    let rgba = rgb_to_rgba(&rgb);
-                    if let Ok(mut guard) = frame.lock() {
-                        *guard = Some(rgba);
-                    }
+        let result = camera
+            .frame()
+            .and_then(|buffer| buffer.decode_image::<RgbFormat>());
+        match result {
+            Ok(rgb) => {
+                failures = 0;
+                let rgba = rgb_to_rgba(&rgb);
+                if let Ok(mut guard) = frame.lock() {
+                    *guard = Some(rgba);
                 }
-                Err(err) => eprintln!("[zoombagel] decode frame: {err}"),
-            },
+            }
             Err(err) => {
-                eprintln!("[zoombagel] camera frame: {err}");
-                thread::sleep(Duration::from_millis(50));
+                failures += 1;
+                if failures >= 5 {
+                    if let Ok(mut guard) = frame.lock() {
+                        *guard = None;
+                    }
+                    return Err(err).context("reading webcam");
+                }
+                thread::sleep(Duration::from_millis(100));
             }
         }
     }

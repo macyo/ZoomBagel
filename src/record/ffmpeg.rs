@@ -1,7 +1,7 @@
 use crate::settings::Quality;
 use anyhow::{anyhow, bail, Context, Result};
 use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 
@@ -110,6 +110,9 @@ fn pick_video_codec(ffmpeg: &Path) -> Result<String> {
     let output = cmd
         .output()
         .with_context(|| format!("probing encoders via {}", ffmpeg.display()))?;
+    if !output.status.success() {
+        bail!("FFmpeg could not start correctly ({}). Check the bundled runtime files or reinstall ZoomBagel. {}", output.status, String::from_utf8_lossy(&output.stderr));
+    }
     let text = String::from_utf8_lossy(&output.stdout);
     if text.contains(want) {
         return Ok(want.to_string());
@@ -129,7 +132,7 @@ fn ffmpeg_command() -> Result<(PathBuf, Command)> {
 
 pub struct VideoEncoder {
     child: Child,
-    stdin: BufWriter<ChildStdin>,
+    stdin: Option<BufWriter<ChildStdin>>,
     pub width: u32,
     pub height: u32,
     pub path: PathBuf,
@@ -185,7 +188,7 @@ impl VideoEncoder {
 
         Ok(Self {
             child,
-            stdin: BufWriter::with_capacity(width as usize * height as usize * 3, stdin),
+            stdin: Some(BufWriter::new(stdin)),
             width,
             height,
             path: output.to_path_buf(),
@@ -200,18 +203,31 @@ impl VideoEncoder {
                 rgb.len()
             );
         }
-        self.stdin.write_all(rgb)?;
+        self.stdin
+            .as_mut()
+            .context("encoder closed")?
+            .write_all(rgb)
+            .context("FFmpeg stopped accepting video. Check free disk space and encoder support")?;
         Ok(())
     }
 
     pub fn finish(mut self) -> Result<PathBuf> {
-        self.stdin.flush()?;
-        drop(self.stdin);
+        if let Some(mut pipe) = self.stdin.take() {
+            pipe.flush()?;
+        }
         let status = self.child.wait().context("waiting for ffmpeg video")?;
         if !status.success() {
             bail!("ffmpeg video encode failed with status {status}");
         }
-        Ok(self.path)
+        Ok(self.path.clone())
+    }
+}
+
+impl Drop for VideoEncoder {
+    fn drop(&mut self) {
+        // Close the pipe even on an early error so FFmpeg can finalize the MP4.
+        drop(self.stdin.take());
+        let _ = self.child.wait();
     }
 }
 
@@ -241,6 +257,9 @@ impl WavWriter {
     }
 
     pub fn write_samples_f32(&mut self, samples: &[f32]) -> Result<()> {
+        if samples.len() > ((u32::MAX - 36 - self.data_bytes) / 2) as usize {
+            bail!("Recording exceeded the WAV size limit");
+        }
         for &s in samples {
             let clipped = s.clamp(-1.0, 1.0);
             let i = (clipped * i16::MAX as f32) as i16;
@@ -250,16 +269,30 @@ impl WavWriter {
         Ok(())
     }
 
-    pub fn finish(mut self) -> Result<PathBuf> {
+    fn finalize_header(&mut self) -> Result<()> {
+        self.file.rewind()?;
+        write_wav_header(
+            &mut self.file,
+            self.sample_rate,
+            self.channels,
+            self.data_bytes,
+        )?;
         self.file.flush()?;
-        drop(self.file);
-        // Rewrite header with final sizes
-        let mut file = File::options()
-            .write(true)
-            .open(&self.path)
-            .context("reopening wav for header")?;
-        write_wav_header(&mut file, self.sample_rate, self.channels, self.data_bytes)?;
-        Ok(self.path)
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<PathBuf> {
+        self.finalize_header()?;
+        Ok(std::mem::take(&mut self.path))
+    }
+}
+
+impl Drop for WavWriter {
+    fn drop(&mut self) {
+        // Keep an interrupted take readable if video encoding failed early.
+        if !self.path.as_os_str().is_empty() {
+            let _ = self.finalize_header();
+        }
     }
 }
 
@@ -288,117 +321,38 @@ fn write_wav_header(
     Ok(())
 }
 
-/// Stretch/squash video timestamps so playback duration matches wall-clock capture time.
-///
-/// We tell FFmpeg a target fps while recording, but capture may be slower. That makes the
-/// MP4 play fast-forward. Scaling timestamps by `claimed_fps / actual_fps` fixes it.
-pub fn retimestamp_video(
-    input: &Path,
-    output: &Path,
-    claimed_fps: f64,
-    actual_fps: f64,
-) -> Result<()> {
-    if actual_fps < 0.5 {
-        bail!("actual fps too low ({actual_fps:.2}); recording may have failed");
-    }
-
-    // Already close enough — no correction needed.
-    if (actual_fps - claimed_fps).abs() < 0.35 {
-        fs::copy(input, output)
-            .with_context(|| format!("copying {}", input.display()))?;
-        return Ok(());
-    }
-
-    let scale = claimed_fps / actual_fps;
-    eprintln!(
-        "[zoombagel] retiming video: claimed {claimed_fps:.2} fps, actual {actual_fps:.2} fps (scale {scale:.3})"
-    );
-
-    let (ffmpeg, mut cmd) = ffmpeg_command()?;
-    cmd.args([
-        "-y",
-        "-itsscale",
-        &format!("{scale:.6}"),
-        "-i",
-        input.to_str().unwrap_or_default(),
-        "-c",
-        "copy",
-        output.to_str().unwrap_or_default(),
-    ])
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
-    let status = cmd.status().context("retimestamping video")?;
-    if status.success() {
-        return Ok(());
-    }
-
-    // Fallback: re-encode with setpts using the same licence-safe HW encoder.
-    let codec = pick_video_codec(&ffmpeg)?;
-    let filter = format!("setpts={scale}*PTS");
-    let (_, mut cmd) = ffmpeg_command()?;
-    cmd.args([
-        "-y",
-        "-i",
-        input.to_str().unwrap_or_default(),
-        "-vf",
-        &filter,
-        "-an",
-        "-c:v",
-        &codec,
-        "-pix_fmt",
-        "yuv420p",
-        output.to_str().unwrap_or_default(),
-    ])
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
-    let status = cmd
-        .status()
-        .context("retimestamping video (re-encode fallback)")?;
-    if !status.success() {
-        bail!("ffmpeg retimestamp failed with status {status}");
-    }
-    Ok(())
-}
-
 pub fn mux_av(video: &Path, audio: &Path, output: &Path, quality: Quality) -> Result<()> {
     let audio_br = format!("{}k", quality.audio_bitrate_k());
     let (_, mut cmd) = ffmpeg_command()?;
-    cmd.args([
-        "-y",
-        "-i",
-        video.to_str().unwrap_or_default(),
-        "-i",
-        audio.to_str().unwrap_or_default(),
-        "-c:v",
-        "copy",
-        "-c:a",
-        "aac",
-        "-b:a",
-        &audio_br,
-        // Keep full audio; video should already match wall-clock after retimestamp.
-        "-shortest",
-        output.to_str().unwrap_or_default(),
-    ])
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
-    let status = cmd.status().context("muxing audio+video")?;
-    if !status.success() {
-        bail!("ffmpeg mux failed with status {status}");
+    // Stage in the take directory. A short microphone stream must never truncate video.
+    let result = cmd
+        .args(["-v", "error", "-n", "-i"])
+        .arg(video)
+        .arg("-i")
+        .arg(audio)
+        .args(["-c:v", "copy", "-c:a", "aac", "-b:a", &audio_br])
+        .arg(output)
+        .output()
+        .context("combining microphone audio and video")?;
+    if !result.status.success() {
+        bail!(
+            "FFmpeg could not export MP4 ({}): {}",
+            result.status,
+            String::from_utf8_lossy(&result.stderr).trim()
+        );
     }
     Ok(())
 }
 
 /// Scale RGBA image to target size (keeps aspect by letterboxing if needed — here we stretch to exact WxH after computing target).
-pub fn rgba_to_rgb24_scaled(
-    rgba: &image::RgbaImage,
-    target_w: u32,
-    target_h: u32,
-) -> Vec<u8> {
+pub fn rgba_to_rgb24_scaled(rgba: &image::RgbaImage, target_w: u32, target_h: u32) -> Vec<u8> {
     use image::imageops::FilterType;
+    let scaled;
     let resized = if rgba.width() != target_w || rgba.height() != target_h {
-        image::imageops::resize(rgba, target_w, target_h, FilterType::Triangle)
+        scaled = image::imageops::resize(rgba, target_w, target_h, FilterType::Triangle);
+        &scaled
     } else {
-        rgba.clone()
+        rgba
     };
     let mut out = Vec::with_capacity((target_w * target_h * 3) as usize);
     for pixel in resized.pixels() {
@@ -413,7 +367,7 @@ pub fn compute_output_size(src_w: u32, src_h: u32, quality: Quality) -> (u32, u3
     let max_h = quality.max_height();
     if max_h == 0 || src_h <= max_h {
         // Ensure even dimensions for yuv420p
-        return (src_w & !1, src_h & !1);
+        return ((src_w & !1).max(2), (src_h & !1).max(2));
     }
     let scale = max_h as f32 / src_h as f32;
     let w = ((src_w as f32 * scale) as u32) & !1;
@@ -428,10 +382,8 @@ mod tests {
 
     #[test]
     fn resolver_prefers_bundled_layout_when_present() {
-        let tmp = std::env::temp_dir().join(format!(
-            "zoombagel-ffmpeg-test-{}",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("zoombagel-ffmpeg-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         #[cfg(target_os = "macos")]
         {

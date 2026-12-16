@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.1.6 stability fixes
+
+- Isolate takes, retain recovery files after export failures and prevent duplicate instances.
+- Pace video against recorded microphone samples. Report input failures and save partial takes when possible.
+- Retry unavailable cameras and meters. Disable capture settings during recordings.
+- Exclude the webcam when disabled and reset stale window selections.
+
 ## [0.1.5] - 2026-12-14
 
 ### Fixed

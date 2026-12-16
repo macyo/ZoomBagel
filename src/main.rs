@@ -12,6 +12,18 @@ use eframe::egui;
 use std::sync::Arc;
 
 fn main() -> eframe::Result<()> {
+    // The OS releases the lock on exit, including after a crash.
+    let _instance = match settings::instance_lock() {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return Ok(()),
+        Err(err) => {
+            rfd::MessageDialog::new()
+                .set_title("ZoomBagel")
+                .set_description(format!("Cannot open ZoomBagel settings: {err}"))
+                .show();
+            return Ok(());
+        }
+    };
     // Without this, eframe injects the default egui “e” icon into the taskbar /
     // Dock while the process is running (installer/.ico only show when quit).
     let app_icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
