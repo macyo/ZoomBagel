@@ -33,6 +33,8 @@ pub struct ZoomBagelApp {
     mic_meter: Option<MicMeter>,
     audio_levels: SharedAudioLevels,
     recorder: Option<Recorder>,
+    #[cfg(windows)]
+    preflight: Option<crate::capture::preflight::Preflight>,
     countdown_ends_at: Option<Instant>,
     pending_restart: bool,
     retry_camera: Instant,
@@ -95,6 +97,8 @@ impl ZoomBagelApp {
             mic_meter,
             audio_levels,
             recorder: None,
+            #[cfg(windows)]
+            preflight: None,
             countdown_ends_at: None,
             pending_restart: false,
             retry_camera: Instant::now(),
@@ -142,6 +146,10 @@ impl ZoomBagelApp {
     }
 
     fn ensure_mic_meter(&mut self) {
+        #[cfg(windows)]
+        if self.preflight.is_some() {
+            return;
+        }
         if self.recorder.is_some() {
             return;
         }
@@ -241,7 +249,11 @@ impl ZoomBagelApp {
         )
     }
 
-    fn is_counting_down(&self) -> bool {
+    fn is_preparing(&self) -> bool {
+        #[cfg(windows)]
+        if self.preflight.is_some() {
+            return true;
+        }
         self.countdown_ends_at.is_some()
     }
 
@@ -260,7 +272,7 @@ impl ZoomBagelApp {
             self.error = Some(missing_ffmpeg_message().into());
             return;
         }
-        if self.is_recording() || self.is_counting_down() {
+        if self.is_recording() || self.is_preparing() {
             return;
         }
         if self.settings.capture_mode == CaptureMode::Window {
@@ -271,8 +283,38 @@ impl ZoomBagelApp {
             }
         }
         self.error = None;
+        #[cfg(windows)]
+        {
+            let Some(target) = self.capture_target() else {
+                return;
+            };
+            self.mic_meter = None;
+            self.retry_meter = Instant::now();
+            match crate::capture::preflight::Preflight::start(
+                target,
+                self.settings.selected_mic.clone(),
+            ) {
+                Ok(check) => {
+                    self.preflight = Some(check);
+                    self.status = "Checking capture and microphone...".into();
+                }
+                Err(err) => self.error = Some(format!("Unable to check devices: {err:#}")),
+            }
+        }
+        #[cfg(not(windows))]
+        self.start_timer();
+    }
+
+    fn start_timer(&mut self) {
         self.status = format!("Starting in {COUNTDOWN_SECS}...");
         self.countdown_ends_at = Some(Instant::now() + Duration::from_secs(COUNTDOWN_SECS));
+    }
+
+    fn capture_target(&self) -> Option<CaptureTarget> {
+        match self.settings.capture_mode {
+            CaptureMode::FullScreen => Some(CaptureTarget::Monitor(self.settings.selected_display)),
+            CaptureMode::Window => self.settings.selected_window.map(CaptureTarget::Window),
+        }
     }
 
     fn start_recording_now(&mut self) {
@@ -292,15 +334,8 @@ impl ZoomBagelApp {
             }
         };
 
-        let target = match self.settings.capture_mode {
-            CaptureMode::FullScreen => CaptureTarget::Monitor(self.settings.selected_display),
-            CaptureMode::Window => {
-                let Some(id) = self.settings.selected_window else {
-                    self.error = Some("Pick a window to record.".into());
-                    return;
-                };
-                CaptureTarget::Window(id)
-            }
+        let Some(target) = self.capture_target() else {
+            return;
         };
 
         if let Ok(mut pos) = self.bubble_pos_live.lock() {
@@ -413,6 +448,10 @@ impl ZoomBagelApp {
     }
 
     fn cancel_countdown(&mut self) {
+        #[cfg(windows)]
+        {
+            self.preflight = None;
+        }
         self.countdown_ends_at = None;
         self.pending_restart = false;
         self.status = "Ready".into();
@@ -423,6 +462,23 @@ impl ZoomBagelApp {
     }
 
     fn poll_countdown(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        if let Some(check) = &self.preflight {
+            let Some(result) = check.poll() else {
+                return;
+            };
+            self.preflight = None;
+            match result {
+                Ok(()) => self.start_timer(),
+                Err(err) => {
+                    self.status = "Recording did not start".into();
+                    self.error = Some(format!("{err:#}"));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+            }
+            return;
+        }
         let Some(ends_at) = self.countdown_ends_at else {
             return;
         };
@@ -467,7 +523,7 @@ impl eframe::App for ZoomBagelApp {
         self.ensure_mic_meter();
         self.ensure_camera();
 
-        let session_active = self.is_recording() || self.is_counting_down();
+        let session_active = self.is_recording() || self.is_preparing();
         // Keep ZoomBagel UI windows out of captures (legacy CG + DXGI paths).
         if session_active {
             exclude_app_windows_from_capture();
@@ -497,14 +553,14 @@ impl eframe::App for ZoomBagelApp {
         if self.settings.show_bubble
             || self.camera.is_some()
             || self.is_recording()
-            || self.is_counting_down()
+            || self.is_preparing()
         {
             ctx.request_repaint_after(Duration::from_millis(repaint_ms));
         }
 
         let hud = BubbleHudState {
             recording: self.is_recording(),
-            counting_down: self.is_counting_down(),
+            counting_down: self.is_preparing(),
             countdown_secs: self.countdown_secs_remaining(),
             elapsed: self
                 .recorder
@@ -530,7 +586,7 @@ impl eframe::App for ZoomBagelApp {
             self.begin_countdown();
         }
         if actions.stop {
-            if self.is_counting_down() {
+            if self.is_preparing() {
                 self.cancel_countdown_ui(ctx);
             } else {
                 self.stop_recording();
@@ -549,7 +605,7 @@ impl eframe::App for ZoomBagelApp {
         }
 
         // Re-check after bubble/HUD actions  countdown may have just started.
-        let session_active = self.is_recording() || self.is_counting_down();
+        let session_active = self.is_recording() || self.is_preparing();
         // macOS: skip painting settings while hidden so the transparent GL root
         // doesn't reappear as a capture ghost.
         // Windows: keep painting normally (root stays visible + excluded).
@@ -581,7 +637,7 @@ impl eframe::App for ZoomBagelApp {
             }
 
             ui.horizontal(|ui| {
-                let busy = self.is_recording() || self.is_counting_down();
+                let busy = self.is_recording() || self.is_preparing();
                 if !busy {
                     if ui
                         .add_sized(
@@ -592,7 +648,7 @@ impl eframe::App for ZoomBagelApp {
                     {
                         self.begin_countdown();
                     }
-                } else if self.is_counting_down() {
+                } else if self.is_preparing() {
                     if ui
                         .add_sized(
                             [120.0, 36.0],
@@ -633,7 +689,7 @@ impl eframe::App for ZoomBagelApp {
             ui.add_space(8.0);
 
             egui::ScrollArea::vertical().show(ui, |ui| {
-                if self.is_recording() || self.is_counting_down() {
+                if self.is_recording() || self.is_preparing() {
                     ui.disable();
                 }
                 ui.heading("Capture");

@@ -12,32 +12,51 @@ Do not claim that downloads are Developer ID–signed, notarized, or
 Gatekeeper-approved unless the steps below have been completed for that exact
 artifact.
 
-## Windows — Authenticode + timestamping
+## Windows Authenticode
 
-**Requirements (paid / org):** a code-signing certificate (OV/EV) and a
-timestamp URL from your CA.
+The current NSIS script produces unsigned test builds. No signing credentials
+are stored in this project. For distribution choose one of these routes.
 
-**Typical post-packaging step** (after `scripts/package-windows.ps1`):
+- For a direct installer, use [Azure Artifact Signing Public Trust](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart)
+  if eligible, or a publicly trusted Authenticode certificate from a CA.
+  Keep one publisher identity across releases. A signature identifies the
+  publisher, but new downloads can still prompt [SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation).
+  EV no longer provides immediate reputation.
+- For Microsoft Store distribution, create and submit an MSIX package through
+  Partner Center. Microsoft signs the certified MSIX. Uploading the current
+  NSIS installer alone does not provide this benefit.
+
+### Direct-download release checklist
+
+1. Validate the public publisher identity, create the Public Trust profile,
+   grant the signing identity access to that profile and configure the
+   [SignTool integration](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations).
+   For Azure, keep the regional endpoint, account name and certificate profile
+   name in the local metadata JSON. Never commit signing keys or credentials.
+2. Build and stage the final binaries. Verify the provenance and licensing of
+   FFmpeg and its DLL. Preserve valid vendor signatures. Sign the application
+   and cover any unsigned executable dependencies you distribute, including
+   the generated uninstaller, before the installer is finalized.
+   Configure the packager signing hook so that staging or rebuilding cannot
+   replace signed files. The current scripts do not yet perform these steps.
+3. Sign the final installer last. For Azure, use the following pattern on each
+   file at the appropriate step with the x64 SDK and matching x64 Dlib.
 
 ```powershell
-# PLACEHOLDER — replace certificate selection and paths
-signtool sign `
-  /fd SHA256 `
-  /tr http://timestamp.digicert.com `
-  /td SHA256 `
-  /a `
-  .\dist\ZoomBagel_*_x64-setup.exe
+& $SignTool sign /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib $Dlib /dmdf $Metadata $File
+if ($LASTEXITCODE) { throw "Signing failed for $File" }
+& $SignTool verify /pa /all /v $File
+if ($LASTEXITCODE) { throw "Verification failed for $File" }
+$signature = Get-AuthenticodeSignature -LiteralPath $File
+if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate) {
+    throw "Missing valid timestamped signature for $File"
+}
+$signature.SignerCertificate.Subject
 ```
 
-Verify:
-
-```powershell
-signtool verify /pa /v .\dist\ZoomBagel_*_x64-setup.exe
-Get-AuthenticodeSignature .\dist\ZoomBagel_*_x64-setup.exe
-```
-
-**CI secrets (not wired yet):** e.g. `WINDOWS_CERT_PFX_BASE64`,
-`WINDOWS_CERT_PASSWORD`. Never commit `.pfx` / `.p12` files.
+4. Confirm the expected publisher. Compute release hashes after signing.
+   Download and install the exact artifact on a clean Windows machine,
+   verify the installed binaries, record a short clip, and test uninstall.
 
 ## macOS — Developer ID, hardened runtime, notarization, stapling
 
