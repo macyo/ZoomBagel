@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 0.1.6 stability fixes
 
+- Check macOS screen recording access before the five-second countdown and prompt once per session.
+- Use the ZoomBagel icon in Finder and while the app is running.
+- Add a Developer ID signing and notarization option for macOS disk images.
 - Isolate takes, retain recovery files after export failures and prevent duplicate instances.
 - Pace video against recorded microphone samples. Report input failures and save partial takes when possible.
 - Retry unavailable cameras and meters. Disable capture settings during recordings.

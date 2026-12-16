@@ -71,10 +71,7 @@ extern "C" {
         window_id: CgWindowId,
         image_option: CgWindowImageOption,
     ) -> CgImageRef;
-    fn CGRectMakeWithDictionaryRepresentation(
-        dict: CfDictionaryRef,
-        rect: *mut CgRect,
-    ) -> u8;
+    fn CGRectMakeWithDictionaryRepresentation(dict: CfDictionaryRef, rect: *mut CgRect) -> u8;
     fn CGImageGetWidth(image: CgImageRef) -> usize;
     fn CGImageGetHeight(image: CgImageRef) -> usize;
     fn CGImageGetBytesPerRow(image: CgImageRef) -> usize;
@@ -102,26 +99,69 @@ struct OwnWindow {
     bounds: CgRect,
 }
 
-/// Ensure Screen Recording TCC is granted before ScreenCaptureKit starts.
-///
-/// Ad-hoc / rebuilt apps often keep a stale toggle in System Settings while the
-/// new binary's code directory hash is still denied — hence the explicit
-/// preflight + request and a clear recovery message.
+const ACCESS_HELP: &str = "Allow ZoomBagel in System Settings → Privacy & Security → Screen & System Audio Recording. Choose Quit & Reopen, then press Record again.";
+
+pub fn screen_access_granted() -> bool {
+    unsafe { CGPreflightScreenCaptureAccess() }
+}
+
+// A worker starting capture must never present a prompt after the countdown.
 pub fn ensure_screen_capture_access() -> Result<()> {
-    let granted = unsafe { CGPreflightScreenCaptureAccess() };
-    if granted {
-        return Ok(());
+    anyhow::ensure!(screen_access_granted(), ACCESS_HELP);
+    Ok(())
+}
+
+#[derive(Default)]
+pub struct ScreenPermission {
+    requested: bool,
+}
+
+impl ScreenPermission {
+    pub fn before_countdown(&mut self) -> Result<()> {
+        self.check(screen_access_granted(), || {
+            // The system dialog may stay open while the user visits Settings.
+            std::thread::Builder::new()
+                .name("screen-permission".into())
+                .spawn(|| unsafe { CGRequestScreenCaptureAccess() })
+                .context("Could not request screen recording access")?;
+            Ok(())
+        })
     }
-    let _ = unsafe { CGRequestScreenCaptureAccess() };
-    if unsafe { CGPreflightScreenCaptureAccess() } {
-        return Ok(());
+
+    fn check(&mut self, granted: bool, request: impl FnOnce() -> Result<()>) -> Result<()> {
+        if granted {
+            anyhow::ensure!(
+                !self.requested,
+                "Screen recording is enabled. Quit and reopen ZoomBagel, then press Record again."
+            );
+            return Ok(());
+        }
+        if !self.requested {
+            request()?;
+            self.requested = true;
+        }
+        Err(anyhow!(ACCESS_HELP))
     }
-    Err(anyhow!(
-        "Screen Recording permission is not granted for this ZoomBagel build.\n\n\
-         Open System Settings → Privacy & Security → Screen & System Audio Recording,\n\
-         remove ZoomBagel if listed, then enable it again and retry.\n\n\
-         (Rebuilds can invalidate a previous grant until you toggle it.)"
-    ))
+}
+
+#[test]
+fn permission_blocks_countdown_until_reopened() {
+    let mut access = ScreenPermission::default();
+    let mut prompts = 0;
+    for granted in [false, false, true] {
+        assert!(access
+            .check(granted, || {
+                prompts += 1;
+                Ok(())
+            })
+            .is_err());
+    }
+    assert_eq!(prompts, 1);
+    let mut reopened = ScreenPermission::default();
+    assert!(reopened
+        .check(true, || panic!("already authorized"))
+        .is_ok());
+    assert!(reopened.check(false, || Ok(())).is_err());
 }
 
 /// Capture a display by active-display list index, omitting ZoomBagel windows.
@@ -174,10 +214,8 @@ pub fn capture_display(index: usize) -> Result<(RgbaImage, i32, i32)> {
 fn our_on_screen_windows() -> Result<Vec<OwnWindow>> {
     unsafe {
         let our_pid = std::process::id() as i64;
-        let info = CGWindowListCopyWindowInfo(
-            K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY,
-            K_CG_NULL_WINDOW_ID,
-        );
+        let info =
+            CGWindowListCopyWindowInfo(K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY, K_CG_NULL_WINDOW_ID);
         if info.is_null() {
             return Err(anyhow!("CGWindowListCopyWindowInfo returned null"));
         }
@@ -198,10 +236,9 @@ fn our_on_screen_windows() -> Result<Vec<OwnWindow>> {
             if pid != our_pid {
                 continue;
             }
-            let Some(id) = cf_number_i64(CFDictionaryGetValue(
-                dict,
-                kCGWindowNumber as *const c_void,
-            )) else {
+            let Some(id) =
+                cf_number_i64(CFDictionaryGetValue(dict, kCGWindowNumber as *const c_void))
+            else {
                 continue;
             };
             let bounds_dict =
@@ -229,12 +266,8 @@ fn capture_rect(
     window_id: CgWindowId,
 ) -> Result<RgbaImage> {
     unsafe {
-        let cg_image = CGWindowListCreateImage(
-            bounds,
-            list_option,
-            window_id,
-            K_CG_WINDOW_IMAGE_DEFAULT,
-        );
+        let cg_image =
+            CGWindowListCreateImage(bounds, list_option, window_id, K_CG_WINDOW_IMAGE_DEFAULT);
         if cg_image.is_null() {
             return Err(anyhow!("CGWindowListCreateImage returned null"));
         }

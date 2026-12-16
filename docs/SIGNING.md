@@ -1,4 +1,4 @@
-# Code signing and notarization (placeholders)
+# Code signing and notarization
 
 ZoomBagel’s CI **does not** currently perform Windows Authenticode signing or
 macOS Developer ID signing / notarization. Until those credentials are
@@ -39,54 +39,37 @@ Get-AuthenticodeSignature .\dist\ZoomBagel_*_x64-setup.exe
 **CI secrets (not wired yet):** e.g. `WINDOWS_CERT_PFX_BASE64`,
 `WINDOWS_CERT_PASSWORD`. Never commit `.pfx` / `.p12` files.
 
-## macOS — Developer ID, hardened runtime, notarization, stapling
+## macOS signing and notarization
 
-**Requirements (paid Apple Developer Program):** Developer ID Application
-certificate, App Store Connect API key or Apple ID with app-specific password,
-and `notarytool` / `stapler` (Xcode).
+The default `./scripts/package-macos.sh` produces an ad-hoc build for local
+testing. CI uses this mode. For distribution, use the following steps on a
+Mac with the Developer ID Application certificate and its private key in
+Keychain. Keep the same signing team and bundle identifier across updates.
 
-**Unsigned packager output** from `scripts/package-macos.sh` produces `.app` /
-`.dmg` under `dist/`. Signing is a **separate** maintainer step:
-
-```bash
-# PLACEHOLDER — replace identity name and paths
-APP="dist/ZoomBagel.app"
-DMG="dist/ZoomBagel_0.1.0_aarch64.dmg"   # actual filename may vary
-
-codesign --force --deep --options runtime \
-  --sign "Developer ID Application: EXAMPLE (TEAMID)" \
-  "$APP"
-
-# Prefer signing the .app then building/signing the .dmg, or sign the DMG
-# according to your packaging flow.
-xcrun notarytool submit "$DMG" \
-  --key AuthKey_EXAMPLE.p8 \
-  --key-id EXAMPLE \
-  --issuer EXAMPLE-UUID \
-  --wait
-
-xcrun stapler staple "$DMG"
-```
-
-Verify:
+First, find the signing identity and save a notarization profile. Enter the
+app-specific password at the secure prompt. Skip the second command if the
+profile already exists.
 
 ```bash
-codesign --verify --deep --strict --verbose=2 "$APP"
-spctl --assess --type open --context context:primary-signature -v "$DMG"
-xcrun stapler validate "$DMG"
+security find-identity -v -p codesigning
+xcrun notarytool store-credentials ZoomBagel --apple-id "<Apple Account email>" --team-id "<team ID>"
 ```
 
-**CI secrets (not wired yet):** e.g. `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`,
-`APPLE_API_ISSUER`, `APPLE_TEAM_ID`, `MACOS_CODESIGN_IDENTITY`. Never commit
-`AuthKey_*.p8` or keychains to the repository.
+After staging the vendor FFmpeg build as described in [RELEASING.md](RELEASING.md),
+run the following with the certificate fingerprint from the first command.
 
-## Hardened runtime entitlements
+```bash
+MACOS_CODESIGN_IDENTITY="<Developer ID Application SHA-1 fingerprint>" \
+NOTARY_PROFILE="ZoomBagel" ./scripts/package-macos.sh --notarize
+```
 
-If capture/camera entitlements are required for the signed app, add an
-explicit entitlements plist and pass `--entitlements` to `codesign`. Document
-any entitlement changes in the release checklist (`docs/RELEASING.md`).
+The script signs FFmpeg first and then the app with hardened runtime and
+camera and microphone entitlements. It signs the disk image, submits it
+to Apple, staples and validates the ticket, and checks Gatekeeper for the
+disk image and app. Share the resulting `dist/ZoomBagel_*_notarized.dmg`
+after the script succeeds. Only the DMG receives a stapled ticket. Its
+SHA-256 checksum is written beside it.
 
-## Related
-
-- Release checklist: [RELEASING.md](RELEASING.md)
-- Trust / privacy overview: [SECURITY-AND-PRIVACY.md](SECURITY-AND-PRIVACY.md)
+On a fresh Mac, verify that Record asks for screen access before the
+countdown. Choose Quit & Reopen after granting permission, record, quit,
+and confirm that a second recording works without changing settings.

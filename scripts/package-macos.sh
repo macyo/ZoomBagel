@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
 # Build ZoomBagel .app + .dmg with cargo-packager (bundled LGPL FFmpeg).
-# Output is not Developer ID signed or notarized; macOS may display a security warning.
+# Default builds use ad-hoc signing. For --notarize see docs/SIGNING.md.
 # Requires: rustup, cargo-packager 0.11.8, vendor FFmpeg from scripts/build-ffmpeg-macos.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+case "${1:-}" in
+  "") SIGNER=- ;;
+  --notarize)
+    SIGNER="${MACOS_CODESIGN_IDENTITY:?Set a Developer ID Application identity}"
+    PROFILE="${NOTARY_PROFILE:?Set a notarytool Keychain profile}"
+    [[ "$SIGNER" != - ]] || exit 1
+    ;;
+  *) echo "Usage: $0 [--notarize]" >&2; exit 2 ;;
+esac
 
 if ! command -v cargo-packager >/dev/null 2>&1 && ! cargo packager --help >/dev/null 2>&1; then
   echo "Install cargo-packager first: cargo install cargo-packager --version 0.11.8 --locked" >&2
@@ -19,20 +29,20 @@ if [[ -z "$VERSION" ]]; then
 fi
 ARCH="$(uname -m)"
 case "$ARCH" in
-  arm64|aarch64) ARCH_LABEL="aarch64" ;;
-  x86_64) ARCH_LABEL="x86_64" ;;
-  *) ARCH_LABEL="$ARCH" ;;
+  arm64|aarch64) ARCH_LABEL="aarch64"; PLATFORM="Apple Silicon Macs" ;;
+  x86_64) ARCH_LABEL="x86_64"; PLATFORM="Intel Macs" ;;
+  *) ARCH_LABEL="$ARCH"; PLATFORM="$ARCH Macs" ;;
 esac
 
 mkdir -p dist
-rm -rf dist/ZoomBagel.app dist/*.dmg dist/ZoomBagel.app.zip
+rm -rf dist/ZoomBagel.app
 
 # 1) Build the .app only — do NOT create the DMG yet. Signing must happen before
 # the disk image is frozen (v0.1.0 shipped a DMG with a pre-sign linker identity).
 cargo packager --release --formats app
 
-APP="$(find dist -maxdepth 2 -type d -name 'ZoomBagel.app' | head -n 1 || true)"
-if [[ -z "$APP" ]]; then
+APP=dist/ZoomBagel.app
+if [[ ! -d "$APP" ]]; then
   echo "ERROR: ZoomBagel.app not found under dist/" >&2
   exit 1
 fi
@@ -52,51 +62,51 @@ echo "Verified bundled FFmpeg: $FF"
   exit 1
 }
 
-# 2) Stable ad-hoc identity so Screen Recording TCC / Gatekeeper path is consistent.
-# Not a Developer ID / notarized signature — see docs/SIGNING.md.
-codesign --force --sign - --identifier com.macyo.zoombagel.ffmpeg "$FF"
-codesign --force --deep --sign - --identifier com.macyo.zoombagel "$APP"
+# Match the running app icon and the Finder/Dock icon.
+cp assets/icon.icns "$APP/Contents/Resources/ZoomBagel.icns"
+plutil -replace CFBundleIconFile -string ZoomBagel "$APP/Contents/Info.plist"
+
+WORK="$(mktemp -d dist/.macos-XXXXXX)"
+trap 'rm -rf "$WORK"' EXIT
+STAGE="$WORK/volume"
+mkdir "$STAGE"
+if [[ "$SIGNER" == - ]]; then
+  STATUS="Local test build • Ad-hoc signed"
+  DMG="dist/ZoomBagel_${VERSION}_${ARCH_LABEL}.dmg"
+  codesign --force --sign - --identifier com.macyo.zoombagel.ffmpeg "$FF"
+  codesign --force --sign - --identifier com.macyo.zoombagel "$APP"
+else
+  STATUS="Private test build • Signed with Developer ID • Notarized by Apple"
+  DMG="dist/ZoomBagel_${VERSION}_${ARCH_LABEL}_notarized.dmg"
+  SIGN=(codesign --force --timestamp --options runtime --sign "$SIGNER")
+  "${SIGN[@]}" --identifier com.macyo.zoombagel.ffmpeg "$FF"
+  "${SIGN[@]}" --identifier com.macyo.zoombagel --entitlements assets/macos/entitlements.plist "$APP"
+fi
 codesign --verify --deep --strict --verbose=2 "$APP"
 
-# 3) Private-tester readme inside the volume
-STAGE="$(mktemp -d /tmp/zoombagel-dmg-stage-XXXX)"
-cp -R "$APP" "$STAGE/ZoomBagel.app"
-cat > "$STAGE/HOW-TO-OPEN.txt" <<'EOF'
-ZoomBagel — private test build (Apple Silicon / arm64)
+ditto "$APP" "$STAGE/ZoomBagel.app"
+ln -s /Applications "$STAGE/Applications"
+{
+  printf 'ZoomBagel %s for %s\n%s\n\n' "$VERSION" "$PLATFORM" "$STATUS"
+  cat packaging/macos-readme.txt
+} > "$STAGE/Read Me.txt"
 
-This build is NOT Developer ID signed or notarized. macOS Gatekeeper will warn.
-
-To open on a test Mac:
-1. Open the DMG and drag ZoomBagel.app to Applications (or run from the DMG).
-2. If macOS says it "can't be opened", clear quarantine in Terminal:
-
-   xattr -cr /Applications/ZoomBagel.app
-
-   Then right-click ZoomBagel → Open → Open.
-3. Grant Camera, Microphone, and Screen Recording when prompted.
-   System Settings → Privacy & Security → Screen & System Audio Recording
-   → enable ZoomBagel (toggle off/on after updates if capture fails).
-
-Needs an Apple Silicon Mac (M1/M2/M3/M4). Intel Macs need a separate x86_64 build.
-EOF
-
-DMG="dist/ZoomBagel_${VERSION}_${ARCH_LABEL}.dmg"
-rm -f "$DMG"
-hdiutil create \
-  -volname "ZoomBagel" \
-  -srcfolder "$STAGE" \
-  -ov \
-  -format UDZO \
-  "$DMG"
-rm -rf "$STAGE"
-
-# Also ship a zip of the signed .app for testers who prefer it.
-ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/ZoomBagel.app.zip"
-
-echo "----"
-echo "Signed app: $APP"
-codesign -dv --verbose=2 "$APP" 2>&1 | rg 'Identifier|Signature|Flags|Info.plist|Sealed' || true
-echo "DMG: $DMG"
-echo "ZIP: dist/ZoomBagel.app.zip"
-shasum -a 256 "$DMG" "dist/ZoomBagel.app.zip" | tee dist/SHA256SUMS-macos.txt
-echo "Artifacts under ./dist — not Developer ID signed or notarized. See docs/SIGNING.md."
+IMAGE="$WORK/ZoomBagel.dmg"
+hdiutil create -volname "ZoomBagel $VERSION" -srcfolder "$STAGE" -format UDZO "$IMAGE"
+if [[ "$SIGNER" != - ]]; then
+  codesign --timestamp --sign "$SIGNER" --identifier com.macyo.zoombagel.dmg "$IMAGE"
+  xcrun notarytool submit "$IMAGE" --keychain-profile "$PROFILE" --wait
+  xcrun stapler staple "$IMAGE"
+  xcrun stapler validate "$IMAGE"
+  spctl --assess --type open --context context:primary-signature -vv "$IMAGE"
+  spctl --assess --type execute -vv "$APP"
+  codesign --verify --strict "$IMAGE"
+fi
+mv "$IMAGE" "$DMG"
+if [[ "$SIGNER" == - ]]; then
+  ditto -c -k --sequesterRsrc --keepParent "$APP" "$WORK/ZoomBagel.app.zip"
+  mv "$WORK/ZoomBagel.app.zip" dist/ZoomBagel.app.zip
+  shasum -a 256 "$DMG" dist/ZoomBagel.app.zip | tee dist/SHA256SUMS-macos.txt
+else
+  shasum -a 256 "$DMG" | tee "$DMG.sha256"
+fi

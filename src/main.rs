@@ -23,6 +23,8 @@ fn main() -> eframe::Result<()> {
             return Ok(());
         }
     };
+    let app_icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+        .expect("assets/icon.png must be a valid PNG");
     let options = eframe::NativeOptions {
         // Request an alpha-capable GL config so the webcam bubble viewport can
         // actually be transparent (secondary viewports reuse this config).
@@ -30,7 +32,8 @@ fn main() -> eframe::Result<()> {
             .with_title("ZoomBagel")
             .with_inner_size([440.0, 720.0])
             .with_min_inner_size([380.0, 560.0])
-            .with_transparent(true),
+            .with_transparent(true)
+            .with_icon(app_icon),
         ..Default::default()
     };
 

@@ -33,6 +33,8 @@ pub struct ZoomBagelApp {
     mic_meter: Option<MicMeter>,
     audio_levels: SharedAudioLevels,
     recorder: Option<Recorder>,
+    #[cfg(target_os = "macos")]
+    screen_permission: crate::capture::macos_capture::ScreenPermission,
     countdown_ends_at: Option<Instant>,
     pending_restart: bool,
     retry_camera: Instant,
@@ -95,6 +97,8 @@ impl ZoomBagelApp {
             mic_meter,
             audio_levels,
             recorder: None,
+            #[cfg(target_os = "macos")]
+            screen_permission: Default::default(),
             countdown_ends_at: None,
             pending_restart: false,
             retry_camera: Instant::now(),
@@ -261,6 +265,12 @@ impl ZoomBagelApp {
             return;
         }
         if self.is_recording() || self.is_counting_down() {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if let Err(err) = self.screen_permission.before_countdown() {
+            self.status = "Screen recording permission required".into();
+            self.error = Some(format!("{err:#}"));
             return;
         }
         if self.settings.capture_mode == CaptureMode::Window {
