@@ -2,7 +2,7 @@ use anyhow::{anyhow, Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 
 pub const METER_BARS: usize = 28;
@@ -12,18 +12,18 @@ pub struct AudioDeviceInfo {
     pub name: String,
 }
 
-/// Live mic levels for the bubble HUD waveform (0..1 per bar, oldest → newest).
+/// Live mic levels for the bubble HUD waveform (0..1 per bar, oldest to newest).
 pub type SharedAudioLevels = Arc<Mutex<[f32; METER_BARS]>>;
 
 pub fn empty_audio_levels() -> SharedAudioLevels {
     Arc::new(Mutex::new([0.0; METER_BARS]))
 }
 
-/// Always-on input meter for the HUD (separate from the recording capture stream).
+/// Idle preview meter. The recording stream takes over while recording.
 pub struct MicMeter {
     _stream: Stream,
-    running: Arc<AtomicBool>,
     pub levels: SharedAudioLevels,
+    pub failed: Arc<AtomicBool>,
     pub device_key: Option<String>,
 }
 
@@ -38,27 +38,26 @@ impl MicMeter {
         let config: StreamConfig = supported.into();
 
         let levels = empty_audio_levels();
-        let running = Arc::new(AtomicBool::new(true));
+        let failed = Arc::new(AtomicBool::new(false));
+        let failure = failed.clone();
+        let on_error = move |_| failure.store(true, Ordering::Relaxed);
         let levels_c = Arc::clone(&levels);
-        let running_c = Arc::clone(&running);
 
         let stream = match sample_format {
             SampleFormat::F32 => device.build_input_stream(
                 &config,
-                move |data: &[f32], _| push_meter_levels(&levels_c, &running_c, data),
-                |err| eprintln!("[zoombagel] mic meter error: {err}"),
+                move |data: &[f32], _| push_meter_levels(&levels_c, data),
+                on_error,
                 None,
             )?,
             SampleFormat::I16 => device.build_input_stream(
                 &config,
                 move |data: &[i16], _| {
-                    let samples: Vec<f32> = data
-                        .iter()
-                        .map(|&s| s as f32 / i16::MAX as f32)
-                        .collect();
-                    push_meter_levels(&levels_c, &running_c, &samples);
+                    let samples: Vec<f32> =
+                        data.iter().map(|&s| s as f32 / i16::MAX as f32).collect();
+                    push_meter_levels(&levels_c, &samples);
                 },
-                |err| eprintln!("[zoombagel] mic meter error: {err}"),
+                on_error,
                 None,
             )?,
             SampleFormat::U16 => device.build_input_stream(
@@ -68,9 +67,9 @@ impl MicMeter {
                         .iter()
                         .map(|&s| (s as f32 / u16::MAX as f32) * 2.0 - 1.0)
                         .collect();
-                    push_meter_levels(&levels_c, &running_c, &samples);
+                    push_meter_levels(&levels_c, &samples);
                 },
-                |err| eprintln!("[zoombagel] mic meter error: {err}"),
+                on_error,
                 None,
             )?,
             other => return Err(anyhow!("unsupported mic sample format: {other:?}")),
@@ -79,21 +78,15 @@ impl MicMeter {
 
         Ok(Self {
             _stream: stream,
-            running,
             levels,
+            failed,
             device_key: device_name.map(str::to_string),
         })
     }
 }
 
-impl Drop for MicMeter {
-    fn drop(&mut self) {
-        self.running.store(false, Ordering::SeqCst);
-    }
-}
-
-fn push_meter_levels(levels: &SharedAudioLevels, running: &AtomicBool, samples: &[f32]) {
-    if !running.load(Ordering::Relaxed) || samples.is_empty() {
+fn push_meter_levels(levels: &SharedAudioLevels, samples: &[f32]) {
+    if samples.is_empty() {
         return;
     }
     let mut sum = 0.0f32;
@@ -103,16 +96,13 @@ fn push_meter_levels(levels: &SharedAudioLevels, running: &AtomicBool, samples: 
     let rms = (sum / samples.len() as f32).sqrt();
     // Gentle boost so quiet speech still moves the bars.
     let level = (rms * 3.2).clamp(0.0, 1.0);
-    if let Ok(mut bars) = levels.lock() {
+    if let Ok(mut bars) = levels.try_lock() {
         bars.rotate_left(1);
         bars[METER_BARS - 1] = level;
     }
 }
 
-fn resolve_input_device(
-    host: &cpal::Host,
-    device_name: Option<&str>,
-) -> Result<cpal::Device> {
+fn resolve_input_device(host: &cpal::Host, device_name: Option<&str>) -> Result<cpal::Device> {
     match device_name {
         Some(name) => host
             .input_devices()
@@ -137,10 +127,7 @@ pub fn list_input_devices() -> Result<Vec<AudioDeviceInfo>> {
 }
 
 pub fn default_input_device_name() -> Option<String> {
-    cpal::default_host()
-        .default_input_device()?
-        .name()
-        .ok()
+    cpal::default_host().default_input_device()?.name().ok()
 }
 
 pub struct MicCapture {
@@ -148,122 +135,71 @@ pub struct MicCapture {
     pub sample_rate: u32,
     pub channels: u16,
     pub rx: Receiver<Vec<f32>>,
-    running: Arc<AtomicBool>,
+    failed: Arc<AtomicBool>,
 }
 
 impl MicCapture {
-    /// `device_name = None` uses the system default input.
-    pub fn start(device_name: Option<&str>) -> Result<Self> {
-        let host = cpal::default_host();
-        let device = resolve_input_device(&host, device_name)?;
+    pub fn start(device_name: Option<&str>, levels: SharedAudioLevels) -> Result<Self> {
+        let device = resolve_input_device(&cpal::default_host(), device_name)?;
         let supported = device
             .default_input_config()
             .context("microphone default config")?;
-
-        let sample_rate = supported.sample_rate().0;
-        let channels = supported.channels();
         let sample_format = supported.sample_format();
         let config: StreamConfig = supported.into();
-
-        let (tx, rx) = mpsc::channel::<Vec<f32>>();
-        let running = Arc::new(AtomicBool::new(true));
-
+        // Bound memory even when video encoding stalls. Dropped audio ends the take.
+        let (tx, rx) = mpsc::sync_channel(256);
+        let failed = Arc::new(AtomicBool::new(false));
         let stream = match sample_format {
-            SampleFormat::F32 => build_f32_stream(&device, &config, tx, Arc::clone(&running))?,
-            SampleFormat::I16 => build_i16_stream(&device, &config, tx, Arc::clone(&running))?,
-            SampleFormat::U16 => build_u16_stream(&device, &config, tx, Arc::clone(&running))?,
+            SampleFormat::F32 => input_stream::<f32>,
+            SampleFormat::I16 => input_stream::<i16>,
+            SampleFormat::U16 => input_stream::<u16>,
             other => return Err(anyhow!("unsupported mic sample format: {other:?}")),
-        };
-
+        }(&device, &config, tx, failed.clone(), levels)?;
+        stream.play()?;
         Ok(Self {
             _stream: stream,
-            sample_rate,
-            channels,
+            sample_rate: config.sample_rate.0,
+            channels: config.channels,
             rx,
-            running,
+            failed,
         })
     }
 
-    pub fn stop(&self) {
-        self.running.store(false, Ordering::SeqCst);
+    pub fn failed(&self) -> bool {
+        self.failed.load(Ordering::Relaxed)
+    }
+
+    pub fn stop(self) -> Receiver<Vec<f32>> {
+        drop(self._stream);
+        self.rx
     }
 }
 
-impl Drop for MicCapture {
-    fn drop(&mut self) {
-        self.running.store(false, Ordering::SeqCst);
-    }
-}
-
-fn build_f32_stream(
+fn input_stream<T: cpal::SizedSample>(
     device: &cpal::Device,
     config: &StreamConfig,
-    tx: Sender<Vec<f32>>,
-    running: Arc<AtomicBool>,
-) -> Result<Stream> {
-    let err_fn = |err| eprintln!("[zoombagel] mic stream error: {err}");
-    let stream = device.build_input_stream(
+    tx: mpsc::SyncSender<Vec<f32>>,
+    failed: Arc<AtomicBool>,
+    levels: SharedAudioLevels,
+) -> Result<Stream>
+where
+    f32: cpal::FromSample<T>,
+{
+    use cpal::Sample;
+    let error = failed.clone();
+    Ok(device.build_input_stream(
         config,
-        move |data: &[f32], _| {
-            if running.load(Ordering::Relaxed) {
-                let _ = tx.send(data.to_vec());
-            }
-        },
-        err_fn,
-        None,
-    )?;
-    stream.play()?;
-    Ok(stream)
-}
-
-fn build_i16_stream(
-    device: &cpal::Device,
-    config: &StreamConfig,
-    tx: Sender<Vec<f32>>,
-    running: Arc<AtomicBool>,
-) -> Result<Stream> {
-    let err_fn = |err| eprintln!("[zoombagel] mic stream error: {err}");
-    let stream = device.build_input_stream(
-        config,
-        move |data: &[i16], _| {
-            if !running.load(Ordering::Relaxed) {
+        move |data: &[T], _| {
+            if data.is_empty() {
                 return;
             }
-            let samples: Vec<f32> = data
-                .iter()
-                .map(|&s| s as f32 / i16::MAX as f32)
-                .collect();
-            let _ = tx.send(samples);
-        },
-        err_fn,
-        None,
-    )?;
-    stream.play()?;
-    Ok(stream)
-}
-
-fn build_u16_stream(
-    device: &cpal::Device,
-    config: &StreamConfig,
-    tx: Sender<Vec<f32>>,
-    running: Arc<AtomicBool>,
-) -> Result<Stream> {
-    let err_fn = |err| eprintln!("[zoombagel] mic stream error: {err}");
-    let stream = device.build_input_stream(
-        config,
-        move |data: &[u16], _| {
-            if !running.load(Ordering::Relaxed) {
-                return;
+            let samples: Vec<f32> = data.iter().copied().map(f32::from_sample).collect();
+            push_meter_levels(&levels, &samples);
+            if tx.try_send(samples).is_err() {
+                failed.store(true, Ordering::Relaxed);
             }
-            let samples: Vec<f32> = data
-                .iter()
-                .map(|&s| (s as f32 / u16::MAX as f32) * 2.0 - 1.0)
-                .collect();
-            let _ = tx.send(samples);
         },
-        err_fn,
+        move |_| error.store(true, Ordering::Relaxed),
         None,
-    )?;
-    stream.play()?;
-    Ok(stream)
+    )?)
 }

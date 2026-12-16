@@ -61,7 +61,9 @@ pub fn show_bubble_viewport(
 ) -> BubbleHudActions {
     let id = bubble_viewport_id();
     let mut actions = BubbleHudActions::default();
+    static INIT_DONE: AtomicBool = AtomicBool::new(false);
     if !visible {
+        if !INIT_DONE.swap(false, Ordering::Relaxed) { return actions; }
         ctx.send_viewport_cmd_to(id, ViewportCommand::Visible(false));
         *dragging = false;
         return actions;
@@ -77,7 +79,6 @@ pub fn show_bubble_viewport(
     // ViewportBuilder options are re-applied every frame; only set size/pos when
     // they actually change, otherwise macOS stutters hard while dragging.
     static LAST_SIZE: AtomicU32 = AtomicU32::new(0);
-    static INIT_DONE: AtomicBool = AtomicBool::new(false);
     let size_packed = size_key.0.saturating_mul(10_000).saturating_add(size_key.1);
     let size_changed = LAST_SIZE.swap(size_packed, Ordering::Relaxed) != size_packed;
     let first = !INIT_DONE.swap(true, Ordering::Relaxed);
@@ -92,7 +93,7 @@ pub fn show_bubble_viewport(
         .with_resizable(false)
         .with_taskbar(false);
     if first || size_changed {
-        builder = builder.with_inner_size(window_size);
+        builder = builder.with_visible(true).with_inner_size(window_size);
     }
     if !*dragging && (first || size_changed) {
         builder = builder.with_position(Pos2::new(bubble_pos[0], bubble_pos[1]));
@@ -266,7 +267,7 @@ pub fn show_bubble_viewport(
             });
 
         if !*dragging && (first || size_changed) {
-            maybe_apply_native_bubble_chrome(window_size);
+            maybe_apply_native_bubble_chrome(window_size, first);
         }
     });
 
@@ -375,7 +376,7 @@ fn draw_countdown_in_circle(ui: &egui::Ui, rect: Rect, secs: u32) {
     );
 }
 
-fn maybe_apply_native_bubble_chrome(window_size: Vec2) {
+fn maybe_apply_native_bubble_chrome(window_size: Vec2, first: bool) {
     static APPLIED: AtomicBool = AtomicBool::new(false);
     static LAST_W: AtomicU32 = AtomicU32::new(0);
     static LAST_H: AtomicU32 = AtomicU32::new(0);
@@ -383,7 +384,7 @@ fn maybe_apply_native_bubble_chrome(window_size: Vec2) {
     let w = window_size.x.round() as u32;
     let h = window_size.y.round() as u32;
     let size_changed = LAST_W.swap(w, Ordering::Relaxed) != w || LAST_H.swap(h, Ordering::Relaxed) != h;
-    if !APPLIED.load(Ordering::Relaxed) || size_changed {
+    if first || !APPLIED.load(Ordering::Relaxed) || size_changed {
         #[cfg(windows)]
         {
             apply_bubble_window_region(BUBBLE_TITLE, w, h);

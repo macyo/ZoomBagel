@@ -1,8 +1,12 @@
 use anyhow::{anyhow, Context, Result};
 use image::RgbaImage;
+#[cfg(target_os = "macos")]
 use std::sync::mpsc::{self, Receiver};
+#[cfg(target_os = "macos")]
 use std::sync::{Arc, Mutex};
+#[cfg(target_os = "macos")]
 use std::thread::{self, JoinHandle};
+#[cfg(target_os = "macos")]
 use std::time::Duration;
 
 #[derive(Debug, Clone)]
@@ -48,27 +52,33 @@ pub fn list_windows() -> Result<Vec<WindowInfo>> {
     let windows = xcap::Window::all().context("listing windows")?;
     let mut out = Vec::new();
     for w in windows {
-        let title = w.title().context("reading window title")?;
-        if title.trim().is_empty() {
+        // A transient or protected window must not invalidate the whole picker.
+        let (Ok(title), Ok(app_name), Ok(width), Ok(height), Ok(id), Ok(x), Ok(y)) = (
+            w.title(),
+            w.app_name(),
+            w.width(),
+            w.height(),
+            w.id(),
+            w.x(),
+            w.y(),
+        ) else {
             continue;
-        }
-        let app_name = w.app_name().context("reading window app name")?;
-        if title.contains("ZoomBagel") || app_name.to_lowercase().contains("zoombagel") {
-            continue;
-        }
-        let width = w.width().context("reading window width")?;
-        let height = w.height().context("reading window height")?;
-        if width < 64 || height < 64 {
+        };
+        if title.trim().is_empty()
+            || app_name.to_lowercase().contains("zoombagel")
+            || width < 64
+            || height < 64
+        {
             continue;
         }
         out.push(WindowInfo {
-            id: w.id().context("reading window id")?,
+            id,
             title,
             app_name,
             width,
             height,
-            x: w.x().context("reading window x")?,
-            y: w.y().context("reading window y")?,
+            x,
+            y,
         });
     }
     Ok(out)
@@ -117,16 +127,14 @@ impl MacDisplayStream {
             .captures_cursor(true)
             .excludes_own_windows(true);
 
-        let (recorder, rx) = m
-            .video_recorder_with_options(options)
-            .map_err(|e| {
-                anyhow!(
-                    "ScreenCaptureKit recorder: {e}\n\n\
+        let (recorder, rx) = m.video_recorder_with_options(options).map_err(|e| {
+            anyhow!(
+                "ScreenCaptureKit recorder: {e}\n\n\
                      If you already enabled Screen Recording, remove ZoomBagel from \
                      System Settings → Privacy & Security → Screen & System Audio Recording, \
                      enable it again, then retry (rebuilds often need a fresh grant)."
-                )
-            })?;
+            )
+        })?;
         recorder.start().map_err(|e| {
             anyhow!(
                 "starting ScreenCaptureKit: {e}\n\n\
@@ -169,6 +177,9 @@ impl MacDisplayStream {
     /// Returns `(frame, origin_x, origin_y, scale)` where origin is logical points
     /// and scale is captured-pixels / logical-points (Retina ≈ 2.0).
     fn capture_frame(&self) -> Result<(RgbaImage, i32, i32, f32)> {
+        if self._drain.is_finished() {
+            return Err(anyhow!("ScreenCaptureKit disconnected"));
+        }
         let img = self
             .latest
             .lock()
@@ -299,53 +310,6 @@ impl ScreenCapturer {
                     1.0
                 };
                 Ok((img, x, y, scale))
-            }
-        }
-    }
-
-    pub fn size_hint(&self) -> Result<(u32, u32)> {
-        match self.target {
-            CaptureTarget::Monitor(index) => {
-                #[cfg(target_os = "macos")]
-                if let Some(stream) = self.mac_stream.as_ref() {
-                    // Prefer a real captured frame size (physical pixels).
-                    if let Ok(guard) = stream.latest.lock() {
-                        if let Some(img) = guard.as_ref() {
-                            return Ok((img.width(), img.height()));
-                        }
-                    }
-                }
-                let monitors = xcap::Monitor::all()?;
-                let m = monitors
-                    .get(index)
-                    .ok_or_else(|| anyhow!("display {index} not found"))?;
-                let w = m.width().context("reading monitor width")?;
-                let h = m.height().context("reading monitor height")?;
-                // xcap width/height are logical points; capture buffers are pixels.
-                let scale = m.scale_factor().unwrap_or(1.0).max(0.01);
-                Ok((
-                    ((w as f32) * scale).round() as u32,
-                    ((h as f32) * scale).round() as u32,
-                ))
-            }
-            CaptureTarget::Window(id) => {
-                let windows = xcap::Window::all()?;
-                let w = windows
-                    .into_iter()
-                    .find(|w| w.id().ok() == Some(id))
-                    .ok_or_else(|| anyhow!("window {id} not found"))?;
-                let lw = w.width().context("reading window width")?;
-                let lh = w.height().context("reading window height")?;
-                // Best-effort: match the monitor scale under the window.
-                let scale = xcap::Monitor::from_point(w.x().unwrap_or(0), w.y().unwrap_or(0))
-                    .ok()
-                    .and_then(|m| m.scale_factor().ok())
-                    .unwrap_or(1.0)
-                    .max(0.01);
-                Ok((
-                    ((lw as f32) * scale).round() as u32,
-                    ((lh as f32) * scale).round() as u32,
-                ))
             }
         }
     }

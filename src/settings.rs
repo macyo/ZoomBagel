@@ -82,6 +82,8 @@ pub struct Settings {
     pub flip_vertical: bool,
     pub show_bubble: bool,
     pub selected_display: usize,
+    // Window IDs are only meaningful for this session.
+    #[serde(skip)]
     pub selected_window: Option<u32>,
     /// Preferred microphone name (`None` = system default).
     #[serde(default)]
@@ -146,26 +148,30 @@ impl Settings {
         let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
         Ok(self.save_folder.join(format!("zoombagel-{stamp}.mp4")))
     }
-
-    /// Scratch directory for intermediate encode files (next to the save folder).
-    pub fn recording_tmp_dir(&self) -> PathBuf {
-        recording_tmp_dir(&self.save_folder)
-    }
-
-    /// Delete leftover recording scratch files/folder. Safe if missing.
-    pub fn cleanup_recording_tmp(&self) {
-        cleanup_recording_tmp(&self.save_folder);
-    }
 }
 
+// Never wipe a shared scratch folder. Failed takes can be recovered after restart.
 pub fn recording_tmp_dir(save_folder: &Path) -> PathBuf {
     save_folder.join(".zoombagel-tmp")
 }
 
-pub fn cleanup_recording_tmp(save_folder: &Path) {
-    let dir = recording_tmp_dir(save_folder);
-    if dir.is_dir() {
-        let _ = fs::remove_dir_all(&dir);
+pub fn instance_lock() -> Result<Option<fs::File>> {
+    let dir = dirs_config();
+    fs::create_dir_all(&dir)?;
+    acquire_lock(&dir.join("instance.lock"))
+}
+
+fn acquire_lock(path: &Path) -> Result<Option<fs::File>> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(err)) => Err(err.into()),
     }
 }
 
@@ -209,4 +215,36 @@ pub fn default_save_folder() -> PathBuf {
         }
     }
     PathBuf::from(".").join("ZoomBagelRecordings")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_id_is_session_only() {
+        let settings = Settings {
+            selected_window: Some(123),
+            ..Default::default()
+        };
+        let mut json = serde_json::to_value(settings).unwrap();
+        assert!(json.get("selected_window").is_none());
+        json["selected_window"] = 456.into();
+        assert_eq!(
+            serde_json::from_value::<Settings>(json)
+                .unwrap()
+                .selected_window,
+            None
+        );
+    }
+
+    #[test]
+    fn instance_lock_releases_on_close() {
+        let path = std::env::temp_dir().join(format!("zb-lock-{}", std::process::id()));
+        let lock = acquire_lock(&path).unwrap().unwrap();
+        assert!(acquire_lock(&path).unwrap().is_none());
+        drop(lock);
+        assert!(acquire_lock(&path).unwrap().is_some());
+        fs::remove_file(path).unwrap();
+    }
 }

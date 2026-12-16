@@ -11,6 +11,18 @@ use app::ZoomBagelApp;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
+    // The OS releases the lock on exit, including after a crash.
+    let _instance = match settings::instance_lock() {
+        Ok(Some(lock)) => lock,
+        Ok(None) => return Ok(()),
+        Err(err) => {
+            rfd::MessageDialog::new()
+                .set_title("ZoomBagel")
+                .set_description(format!("Cannot open ZoomBagel settings: {err}"))
+                .show();
+            return Ok(());
+        }
+    };
     let options = eframe::NativeOptions {
         // Request an alpha-capable GL config so the webcam bubble viewport can
         // actually be transparent (secondary viewports reuse this config).

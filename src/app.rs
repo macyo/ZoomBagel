@@ -35,6 +35,8 @@ pub struct ZoomBagelApp {
     recorder: Option<Recorder>,
     countdown_ends_at: Option<Instant>,
     pending_restart: bool,
+    retry_camera: Instant,
+    retry_meter: Instant,
     /// Settings window hidden during countdown/recording so it can't ghost into captures.
     settings_window_hidden: bool,
     status: String,
@@ -47,35 +49,29 @@ impl ZoomBagelApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         let settings = Settings::load();
         let _ = settings.ensure_save_folder();
-        // Clear crash leftovers from a previous run.
-        settings.cleanup_recording_tmp();
 
         let camera_frames: SharedCameraFrame = Arc::new(std::sync::Mutex::new(None));
         let cameras = list_cameras().unwrap_or_default();
-        let cam_index = settings
-            .selected_camera
-            .or_else(|| cameras.first().map(|c| c.index))
-            .unwrap_or(0);
-        let camera = match CameraHandle::start(cam_index, Some(Arc::clone(&camera_frames))) {
-            Ok(handle) => Some(handle),
-            Err(err) => {
-                eprintln!("[zoombagel] camera start failed: {err:#}");
-                None
-            }
-        };
-
         let displays = list_displays().unwrap_or_default();
         let windows = list_windows().unwrap_or_default();
         let mics = list_input_devices().unwrap_or_default();
         let ffmpeg_ok = ffmpeg_path().is_some();
 
         let mut status = String::from("Ready");
-        let mut error = None;
+        let recovery = crate::settings::recording_tmp_dir(&settings.save_folder);
+        let mut error = recovery
+            .read_dir()
+            .ok()
+            .and_then(|mut entries| entries.next())
+            .map(|_| {
+                format!(
+                    "Previous recording files may be recoverable in {}",
+                    recovery.display()
+                )
+            });
         if !ffmpeg_ok {
             error = Some(missing_ffmpeg_message().into());
             status = "Incomplete installation".into();
-        } else if camera.is_none() {
-            status = "Camera unavailable — you can still record screen-only".into();
         }
 
         let bubble_pos_live = Arc::new(Mutex::new(settings.bubble_pos));
@@ -92,7 +88,7 @@ impl ZoomBagelApp {
             windows,
             cameras,
             mics,
-            camera,
+            camera: None,
             camera_frames,
             bubble_pos_live,
             bubble_dragging: false,
@@ -101,6 +97,8 @@ impl ZoomBagelApp {
             recorder: None,
             countdown_ends_at: None,
             pending_restart: false,
+            retry_camera: Instant::now(),
+            retry_meter: Instant::now(),
             settings_window_hidden: false,
             status,
             last_output: None,
@@ -110,7 +108,7 @@ impl ZoomBagelApp {
     }
 
     fn autosave_settings_if_changed(&mut self) {
-        // Skip while dragging the bubble — position updates every frame.
+        // Skip while dragging the bubble  position updates every frame.
         if self.bubble_dragging {
             return;
         }
@@ -130,20 +128,38 @@ impl ZoomBagelApp {
     fn refresh_sources(&mut self) {
         self.displays = list_displays().unwrap_or_default();
         self.windows = list_windows().unwrap_or_default();
+        if !self
+            .windows
+            .iter()
+            .any(|w| Some(w.id) == self.settings.selected_window)
+        {
+            self.settings.selected_window = None;
+        }
+        self.retry_meter = Instant::now();
+        self.retry_camera = Instant::now();
         self.cameras = list_cameras().unwrap_or_default();
         self.mics = list_input_devices().unwrap_or_default();
     }
 
     fn ensure_mic_meter(&mut self) {
+        if self.recorder.is_some() {
+            return;
+        }
         let wanted = self.settings.selected_mic.clone();
         let needs_restart = match &self.mic_meter {
-            Some(m) => m.device_key != wanted,
+            Some(m) => {
+                m.device_key != wanted || m.failed.load(std::sync::atomic::Ordering::Relaxed)
+            }
             None => true,
         };
         if !needs_restart {
             return;
         }
         self.mic_meter = None;
+        if Instant::now() < self.retry_meter {
+            return;
+        }
+        self.retry_meter = Instant::now() + Duration::from_secs(3);
         match MicMeter::start(wanted.as_deref()) {
             Ok(meter) => {
                 self.audio_levels = Arc::clone(&meter.levels);
@@ -164,7 +180,23 @@ impl ZoomBagelApp {
     }
 
     fn ensure_camera(&mut self) {
+        if !self.settings.show_bubble {
+            if let Some(cam) = self.camera.take() {
+                cam.stop();
+                *self.camera_frames.lock().unwrap() = None;
+            }
+            self.retry_camera = Instant::now();
+            return;
+        }
         let wanted = self.wanted_camera_index();
+        if self.camera.as_ref().is_some_and(CameraHandle::finished) {
+            self.camera = None;
+            *self.camera_frames.lock().unwrap() = None;
+            self.retry_camera = Instant::now() + Duration::from_secs(3);
+        }
+        if self.camera.is_none() && Instant::now() < self.retry_camera {
+            return;
+        }
         let needs_restart = match &self.camera {
             Some(cam) => cam.index != wanted,
             None => true,
@@ -188,6 +220,7 @@ impl ZoomBagelApp {
             Err(err) => {
                 eprintln!("[zoombagel] camera start failed: {err:#}");
                 self.camera = None;
+                self.retry_camera = Instant::now() + Duration::from_secs(3);
             }
         }
     }
@@ -230,16 +263,16 @@ impl ZoomBagelApp {
         if self.is_recording() || self.is_counting_down() {
             return;
         }
-        if self.settings.capture_mode == CaptureMode::Window
-            && self.settings.selected_window.is_none()
-        {
-            self.error = Some("Pick a window to record.".into());
-            return;
+        if self.settings.capture_mode == CaptureMode::Window {
+            self.refresh_sources();
+            if self.settings.selected_window.is_none() {
+                self.error = Some("Pick an open window to record.".into());
+                return;
+            }
         }
         self.error = None;
-        self.status = format!("Starting in {COUNTDOWN_SECS}…");
-        self.countdown_ends_at =
-            Some(Instant::now() + Duration::from_secs(COUNTDOWN_SECS));
+        self.status = format!("Starting in {COUNTDOWN_SECS}...");
+        self.countdown_ends_at = Some(Instant::now() + Duration::from_secs(COUNTDOWN_SECS));
     }
 
     fn start_recording_now(&mut self) {
@@ -276,10 +309,17 @@ impl ZoomBagelApp {
 
         // Main-thread only: let ScreenCaptureKit see our windows so it can
         // exclude them. The record thread must not touch NSWindow.
-        surface_own_windows_for_exclusion();
-        std::thread::sleep(Duration::from_millis(50));
+        if cfg!(target_os = "macos") && self.settings.show_bubble {
+            surface_own_windows_for_exclusion();
+            self.settings_window_hidden = true;
+            std::thread::sleep(Duration::from_millis(50));
+        }
 
+        // Use the recording stream itself for the meter during a take.
+        self.mic_meter = None;
+        self.audio_levels = empty_audio_levels();
         let config = RecordConfig {
+            audio_levels: Arc::clone(&self.audio_levels),
             target,
             output: output.clone(),
             fps: 30,
@@ -290,35 +330,46 @@ impl ZoomBagelApp {
 
         match Recorder::start(config) {
             Ok(rec) => {
-                set_settings_window_session_hidden(true);
-                self.settings_window_hidden = true;
                 self.recorder = Some(rec);
-                self.status = format!("Recording → {}", output.display());
+                self.status = format!("Recording - {}", output.display());
                 self.error = None;
                 self.last_output = None;
                 let _ = self.settings.save();
             }
             Err(err) => {
-                set_settings_window_session_hidden(true);
-                self.settings_window_hidden = true;
+                self.status = "Recording failed".into();
                 self.error = Some(format!("Failed to start recording: {err:#}"));
             }
         }
     }
 
     fn stop_recording(&mut self) {
+        if self
+            .recorder
+            .as_ref()
+            .is_some_and(|r| !matches!(r.snapshot_state(), RecordState::Recording))
+        {
+            return;
+        }
         self.pending_restart = false;
         if let Some(rec) = &self.recorder {
             rec.request_stop();
-            self.status = "Finalizing…".into();
+            self.status = "Finalizing...".into();
         }
     }
 
     fn restart_recording(&mut self) {
+        if self
+            .recorder
+            .as_ref()
+            .is_some_and(|r| !matches!(r.snapshot_state(), RecordState::Recording))
+        {
+            return;
+        }
         if let Some(rec) = &self.recorder {
             self.pending_restart = true;
             rec.request_discard();
-            self.status = "Restarting…".into();
+            self.status = "Restarting".into();
             return;
         }
         self.pending_restart = false;
@@ -330,7 +381,8 @@ impl ZoomBagelApp {
             return;
         };
         match rec.snapshot_state() {
-            RecordState::Done(path) => {
+            RecordState::Done(path, warning) => {
+                self.error = warning;
                 self.status = format!("Saved {}", path.display());
                 self.last_output = Some(path.display().to_string());
                 self.recorder = None;
@@ -353,7 +405,7 @@ impl ZoomBagelApp {
             }
             RecordState::Finalizing => {
                 if !self.pending_restart {
-                    self.status = "Finalizing…".into();
+                    self.status = "Finalizing...".into();
                 }
             }
             RecordState::Recording => {}
@@ -366,6 +418,10 @@ impl ZoomBagelApp {
         self.status = "Ready".into();
     }
 
+    fn cancel_countdown_ui(&mut self, _ctx: &egui::Context) {
+        self.cancel_countdown();
+    }
+
     fn poll_countdown(&mut self, ctx: &egui::Context) {
         let Some(ends_at) = self.countdown_ends_at else {
             return;
@@ -374,12 +430,13 @@ impl ZoomBagelApp {
         let remaining = ends_at.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             self.countdown_ends_at = None;
+            self.status = "Ready".into();
             self.start_recording_now();
             return;
         }
 
         let secs = remaining.as_secs_f32().ceil() as u32;
-        self.status = format!("Starting in {secs}…");
+        self.status = format!("Starting in {secs}...");
         ctx.request_repaint();
     }
 
@@ -395,9 +452,13 @@ impl ZoomBagelApp {
 
 impl eframe::App for ZoomBagelApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        // Shared across all viewports. Keep alpha 0 so the circular bubble's
-        // corners stay see-through; the main UI still covers itself with panels.
-        egui::Rgba::TRANSPARENT.to_array()
+        if cfg!(target_os = "macos") {
+            // Shared across viewports on Mac so the bubble corners stay clear.
+            egui::Rgba::TRANSPARENT.to_array()
+        } else {
+            // Opaque root on Windows — avoids DWM transparent-window cascades.
+            [0.10, 0.10, 0.11, 1.0]
+        }
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -410,10 +471,14 @@ impl eframe::App for ZoomBagelApp {
         // Keep ZoomBagel UI windows out of captures (legacy CG + DXGI paths).
         if session_active {
             exclude_app_windows_from_capture();
-            // Re-assert every frame — egui/winit can order the root back in.
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            set_settings_window_session_hidden(true);
-            self.settings_window_hidden = true;
+            // macOS can re-show the root between frames. Keep it hidden only
+            // when the bubble provides the recording controls.
+            #[cfg(target_os = "macos")]
+            if self.settings.show_bubble {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                set_settings_window_session_hidden(true);
+                self.settings_window_hidden = true;
+            }
         } else if self.settings_window_hidden {
             self.settings_window_hidden = false;
             set_settings_window_session_hidden(false);
@@ -422,13 +487,12 @@ impl eframe::App for ZoomBagelApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             apply_opaque_settings_window_chrome();
         } else {
-            // Keep settings opaque even though the GL config is alpha-capable
-            // for the bubble — transparent settings wash into CG captures.
             apply_opaque_settings_window_chrome();
         }
 
         // Keep the HUD/waveform alive; slow down a bit while dragging the bubble.
         let repaint_ms = if self.bubble_dragging { 50 } else { 33 };
+        ctx.request_repaint_after(Duration::from_secs(1));
         if self.settings.show_bubble
             || self.camera.is_some()
             || self.is_recording()
@@ -448,8 +512,7 @@ impl eframe::App for ZoomBagelApp {
                 .unwrap_or_default(),
         };
 
-        let bubble_visible =
-            self.settings.show_bubble || self.is_counting_down() || self.is_recording();
+        let bubble_visible = self.settings.show_bubble;
         let actions = show_bubble_viewport(
             ctx,
             &self.camera_frames,
@@ -467,7 +530,7 @@ impl eframe::App for ZoomBagelApp {
         }
         if actions.stop {
             if self.is_counting_down() {
-                self.cancel_countdown();
+                self.cancel_countdown_ui(ctx);
             } else {
                 self.stop_recording();
             }
@@ -484,17 +547,23 @@ impl eframe::App for ZoomBagelApp {
             }
         }
 
-        // Re-check after bubble/HUD actions — countdown may have just started.
+        // Re-check after bubble/HUD actions  countdown may have just started.
         let session_active = self.is_recording() || self.is_counting_down();
-        // Do not paint the settings root while a session is active — driving
-        // CentralPanel here lets eframe re-show the transparent GL window and
-        // produces the settings "ghost" in captures.
-        if session_active {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            set_settings_window_session_hidden(true);
-            self.settings_window_hidden = true;
+        // macOS: skip painting settings while hidden so the transparent GL root
+        // doesn't reappear as a capture ghost.
+        // Windows: keep painting normally (root stays visible + excluded).
+        if session_active && self.settings.show_bubble && cfg!(target_os = "macos") {
+            if !self.settings_window_hidden {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                set_settings_window_session_hidden(true);
+                self.settings_window_hidden = true;
+            }
+            exclude_app_windows_from_capture();
             self.autosave_settings_if_changed();
             return;
+        }
+        if session_active {
+            exclude_app_windows_from_capture();
         }
 
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -535,7 +604,7 @@ impl eframe::App for ZoomBagelApp {
                         )
                         .clicked()
                     {
-                        self.cancel_countdown();
+                        self.cancel_countdown_ui(ctx);
                     }
                 } else {
                     if ui
@@ -567,177 +636,188 @@ impl eframe::App for ZoomBagelApp {
             ui.separator();
             ui.add_space(8.0);
 
-            ui.heading("Capture");
-            ui.horizontal(|ui| {
-                ui.selectable_value(
-                    &mut self.settings.capture_mode,
-                    CaptureMode::FullScreen,
-                    "Full screen",
-                );
-                ui.selectable_value(
-                    &mut self.settings.capture_mode,
-                    CaptureMode::Window,
-                    "Window",
-                );
-                if ui.button("Refresh sources").clicked() {
-                    self.refresh_sources();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                if self.is_recording() || self.is_counting_down() {
+                    ui.disable();
                 }
-            });
+                ui.heading("Capture");
+                ui.horizontal(|ui| {
+                    ui.selectable_value(
+                        &mut self.settings.capture_mode,
+                        CaptureMode::FullScreen,
+                        "Full screen",
+                    );
+                    ui.selectable_value(
+                        &mut self.settings.capture_mode,
+                        CaptureMode::Window,
+                        "Window",
+                    );
+                    if ui.button("Refresh sources").clicked() {
+                        self.refresh_sources();
+                    }
+                });
 
-            match self.settings.capture_mode {
-                CaptureMode::FullScreen => {
-                    if self.displays.is_empty() {
-                        ui.label("No displays found.");
-                    } else {
-                        egui::ComboBox::from_label("Display")
-                            .selected_text(
-                                self.displays
-                                    .get(self.settings.selected_display)
-                                    .map(|d| d.name.as_str())
-                                    .unwrap_or("Display"),
-                            )
-                            .show_ui(ui, |ui| {
-                                for d in &self.displays {
-                                    ui.selectable_value(
-                                        &mut self.settings.selected_display,
-                                        d.index,
-                                        format!("{} ({}×{})", d.name, d.width, d.height),
-                                    );
-                                }
-                            });
+                match self.settings.capture_mode {
+                    CaptureMode::FullScreen => {
+                        if self.displays.is_empty() {
+                            ui.label("No displays found.");
+                        } else {
+                            egui::ComboBox::from_label("Display")
+                                .selected_text(
+                                    self.displays
+                                        .get(self.settings.selected_display)
+                                        .map(|d| d.name.as_str())
+                                        .unwrap_or("Display"),
+                                )
+                                .show_ui(ui, |ui| {
+                                    for d in &self.displays {
+                                        ui.selectable_value(
+                                            &mut self.settings.selected_display,
+                                            d.index,
+                                            format!("{} ({}\u{00d7}{})", d.name, d.width, d.height),
+                                        );
+                                    }
+                                });
+                        }
+                    }
+                    CaptureMode::Window => {
+                        if self.windows.is_empty() {
+                            ui.label("No windows found. Click Refresh sources.");
+                        } else {
+                            let selected_label = self
+                                .windows
+                                .iter()
+                                .find(|w| Some(w.id) == self.settings.selected_window)
+                                .map(|w| truncate(&w.title, 48))
+                                .unwrap_or_else(|| "Select a window".into());
+                            egui::ComboBox::from_label("Window")
+                                .selected_text(selected_label)
+                                .show_ui(ui, |ui| {
+                                    for w in &self.windows {
+                                        let label =
+                                            format!("{}  {}", truncate(&w.title, 40), w.app_name);
+                                        ui.selectable_value(
+                                            &mut self.settings.selected_window,
+                                            Some(w.id),
+                                            label,
+                                        );
+                                    }
+                                });
+                        }
                     }
                 }
-                CaptureMode::Window => {
-                    if self.windows.is_empty() {
-                        ui.label("No windows found. Click Refresh sources.");
-                    } else {
-                        let selected_label = self
-                            .windows
-                            .iter()
-                            .find(|w| Some(w.id) == self.settings.selected_window)
-                            .map(|w| truncate(&w.title, 48))
-                            .unwrap_or_else(|| "Select a window".into());
-                        egui::ComboBox::from_label("Window")
-                            .selected_text(selected_label)
-                            .show_ui(ui, |ui| {
-                                for w in &self.windows {
-                                    let label =
-                                        format!("{} — {}", truncate(&w.title, 40), w.app_name);
-                                    ui.selectable_value(
-                                        &mut self.settings.selected_window,
-                                        Some(w.id),
-                                        label,
-                                    );
-                                }
-                            });
-                    }
-                }
-            }
 
-            ui.add_space(12.0);
-            ui.heading("Audio");
-            let mic_label = self.mic_label();
-            egui::ComboBox::from_label("Microphone")
-                .selected_text(mic_label)
-                .show_ui(ui, |ui| {
-                    let is_default = self.settings.selected_mic.is_none();
-                    if ui
-                        .selectable_label(is_default, "System default")
-                        .clicked()
-                    {
-                        self.settings.selected_mic = None;
-                    }
-                    for mic in &self.mics {
-                        let selected =
-                            self.settings.selected_mic.as_deref() == Some(mic.name.as_str());
-                        if ui.selectable_label(selected, &mic.name).clicked() {
-                            self.settings.selected_mic = Some(mic.name.clone());
+                ui.add_space(12.0);
+                ui.heading("Audio");
+                let mic_label = self.mic_label();
+                egui::ComboBox::from_label("Microphone")
+                    .selected_text(mic_label)
+                    .show_ui(ui, |ui| {
+                        let is_default = self.settings.selected_mic.is_none();
+                        if ui.selectable_label(is_default, "System default").clicked() {
+                            self.settings.selected_mic = None;
+                        }
+                        for mic in &self.mics {
+                            let selected =
+                                self.settings.selected_mic.as_deref() == Some(mic.name.as_str());
+                            if ui.selectable_label(selected, &mic.name).clicked() {
+                                self.settings.selected_mic = Some(mic.name.clone());
+                            }
+                        }
+                    });
+                if self.mic_meter.is_none() && self.recorder.is_none() {
+                    ui.colored_label(
+                        Color32::from_rgb(220, 140, 60),
+                        "Mic meter unavailable. Check microphone permission.",
+                    );
+                }
+
+                ui.add_space(12.0);
+                ui.heading("Output");
+                egui::ComboBox::from_label("Quality")
+                    .selected_text(self.settings.quality.label())
+                    .show_ui(ui, |ui| {
+                        for q in [Quality::Low, Quality::Medium, Quality::High] {
+                            ui.selectable_value(&mut self.settings.quality, q, q.label());
+                        }
+                    });
+
+                ui.horizontal(|ui| {
+                    ui.label("Save folder:");
+                    ui.monospace(self.settings.save_folder.display().to_string());
+                    if ui.button("Browse").clicked() {
+                        if let Some(folder) = rfd::FileDialog::new()
+                            .set_directory(&self.settings.save_folder)
+                            .pick_folder()
+                        {
+                            self.settings.save_folder = folder;
+                            let _ = self.settings.ensure_save_folder();
                         }
                     }
                 });
-            if self.mic_meter.is_none() {
-                ui.colored_label(
-                    Color32::from_rgb(220, 140, 60),
-                    "Mic meter unavailable — check microphone permission.",
-                );
-            }
 
-            ui.add_space(12.0);
-            ui.heading("Output");
-            egui::ComboBox::from_label("Quality")
-                .selected_text(self.settings.quality.label())
-                .show_ui(ui, |ui| {
-                    for q in [Quality::Low, Quality::Medium, Quality::High] {
-                        ui.selectable_value(&mut self.settings.quality, q, q.label());
-                    }
-                });
-
-            ui.horizontal(|ui| {
-                ui.label("Save folder:");
-                ui.monospace(self.settings.save_folder.display().to_string());
-                if ui.button("Browse…").clicked() {
-                    if let Some(folder) = rfd::FileDialog::new()
-                        .set_directory(&self.settings.save_folder)
-                        .pick_folder()
-                    {
-                        self.settings.save_folder = folder;
-                        let _ = self.settings.ensure_save_folder();
-                    }
-                }
-            });
-
-            ui.add_space(12.0);
-            ui.heading("Webcam bubble");
-            let cam_label = self.camera_label();
-            let cam_choices: Vec<(u32, String)> = self
-                .cameras
-                .iter()
-                .map(|c| (c.index, c.name.clone()))
-                .collect();
-            let current_cam = self.wanted_camera_index();
-            egui::ComboBox::from_label("Camera")
-                .selected_text(cam_label)
-                .show_ui(ui, |ui| {
-                    if cam_choices.is_empty() {
-                        ui.label("No cameras found");
-                    }
-                    for (index, name) in &cam_choices {
-                        let selected = current_cam == *index;
-                        if ui.selectable_label(selected, name).clicked() {
-                            self.settings.selected_camera = Some(*index);
+                ui.add_space(12.0);
+                ui.heading("Webcam bubble");
+                let cam_label = self.camera_label();
+                let cam_choices: Vec<(u32, String)> = self
+                    .cameras
+                    .iter()
+                    .map(|c| (c.index, c.name.clone()))
+                    .collect();
+                let current_cam = self.wanted_camera_index();
+                egui::ComboBox::from_label("Camera")
+                    .selected_text(cam_label)
+                    .show_ui(ui, |ui| {
+                        if cam_choices.is_empty() {
+                            ui.label("No cameras found");
                         }
+                        for (index, name) in &cam_choices {
+                            let selected = current_cam == *index;
+                            if ui.selectable_label(selected, name).clicked() {
+                                self.settings.selected_camera = Some(*index);
+                            }
+                        }
+                    });
+                ui.checkbox(
+                    &mut self.settings.show_bubble,
+                    "Show webcam and include it in recordings",
+                );
+                if self.settings.show_bubble && self.camera.is_none() {
+                    ui.colored_label(
+                        Color32::from_rgb(220, 140, 60),
+                        "Camera unavailable. Retrying automatically.",
+                    );
+                }
+                ui.checkbox(&mut self.settings.mirror_webcam, "Mirror webcam");
+                ui.checkbox(&mut self.settings.flip_vertical, "Flip vertical");
+
+                ui.add(
+                    egui::Slider::new(&mut self.settings.ring.diameter, 80.0..=360.0).text("Size"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.settings.ring.thickness, 2.0..=24.0)
+                        .text("Ring thickness"),
+                );
+
+                ui.horizontal(|ui| {
+                    ui.label("Ring color");
+                    let mut color = egui::Color32::from_rgb(
+                        self.settings.ring.color[0],
+                        self.settings.ring.color[1],
+                        self.settings.ring.color[2],
+                    );
+                    if ui.color_edit_button_srgba(&mut color).changed() {
+                        self.settings.ring.color = [color.r(), color.g(), color.b()];
                     }
                 });
-            ui.checkbox(&mut self.settings.show_bubble, "Show bubble");
-            ui.checkbox(&mut self.settings.mirror_webcam, "Mirror webcam");
-            ui.checkbox(&mut self.settings.flip_vertical, "Flip vertical");
 
-            ui.add(
-                egui::Slider::new(&mut self.settings.ring.diameter, 80.0..=360.0).text("Size"),
-            );
-            ui.add(
-                egui::Slider::new(&mut self.settings.ring.thickness, 2.0..=24.0)
-                    .text("Ring thickness"),
-            );
-
-            ui.horizontal(|ui| {
-                ui.label("Ring color");
-                let mut color = egui::Color32::from_rgb(
-                    self.settings.ring.color[0],
-                    self.settings.ring.color[1],
-                    self.settings.ring.color[2],
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new("Settings save automatically")
+                        .small()
+                        .color(Color32::from_rgb(140, 140, 140)),
                 );
-                if ui.color_edit_button_srgba(&mut color).changed() {
-                    self.settings.ring.color = [color.r(), color.g(), color.b()];
-                }
             });
-
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new("Settings save automatically")
-                    .small()
-                    .color(Color32::from_rgb(140, 140, 140)),
-            );
         });
 
         self.autosave_settings_if_changed();
@@ -753,7 +833,7 @@ impl eframe::App for ZoomBagelApp {
         if let Some(cam) = self.camera.take() {
             cam.stop();
         }
-        self.settings.cleanup_recording_tmp();
+
         let _ = self.settings.save();
     }
 }
