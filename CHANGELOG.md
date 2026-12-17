@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Windows Store 1.0.7.0 candidate
+
+- Include transparent taskbar icons for light and dark themes to remove the Windows accent-color background ([#3](https://github.com/macyo/ZoomBagel/issues/3)).
+
+## Windows Store 1.0.6.0
+
 ### 0.1.6 stability fixes
 
 - Windows checks the selected capture source and microphone before starting the countdown.
