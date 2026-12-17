@@ -6,6 +6,8 @@ $Sdk = [Environment]::GetFolderPath('ProgramFilesX86')
 $Tool = Get-ChildItem "$Sdk\Windows Kits\10\bin\*\x64\makeappx.exe" |
     Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
 if (!$Tool) { throw 'Install Windows SDK with MakeAppx.' }
+$MakePri = Join-Path $Tool.DirectoryName 'makepri.exe'
+if (!(Test-Path -LiteralPath $MakePri)) { throw 'Install Windows SDK with MakePri.' }
 $Manifest = Join-Path $Root 'packaging\windows\AppxManifest.xml'
 $Version = ([xml](Get-Content -LiteralPath $Manifest -Raw)).Package.Identity.Version
 if ($Version -notmatch '^\d+\.\d+\.\d+\.0$') { throw 'Reserve the last version field for the Store.' }
@@ -42,21 +44,45 @@ try {
 Add-Type -AssemblyName System.Drawing
 $Icon = [Drawing.Image]::FromFile("$Root\assets\icon.png")
 try {
+    $Logos = @{}
     foreach ($Logo in @{ StoreLogo=50; Small=44; Medium=150 }.GetEnumerator()) {
         foreach ($Scale in 100,200) {
             $Size = [int]($Logo.Value * $Scale / 100)
             $Name = $Logo.Key
             if ($Scale -ne 100) { $Name += ".scale-$Scale" }
-            $Image = [Drawing.Bitmap]::new($Size, $Size)
-            $Graphics = [Drawing.Graphics]::FromImage($Image)
-            try {
-                $Graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-                $Graphics.DrawImage($Icon, 0, 0, $Size, $Size)
-                $Image.Save((Join-Path $Assets.FullName "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
-            } finally { $Graphics.Dispose(); $Image.Dispose() }
+            $Logos[$Name] = $Size
         }
     }
+    # Windows resolves taskbar icons through Square44x44Logo (Small.png).
+    # Unplated variants prevent the system accent-color square in both themes.
+    foreach ($Size in 16,20,24,30,32,36,40,48,60,64,72,80,96,256) {
+        foreach ($Suffix in '', '_altform-unplated', '_altform-lightunplated') {
+            $Logos["Small.targetsize-$Size$Suffix"] = $Size
+        }
+    }
+    foreach ($Name in $Logos.Keys) {
+        $Size = $Logos[$Name]
+        $Image = [Drawing.Bitmap]::new($Size, $Size)
+        $Graphics = [Drawing.Graphics]::FromImage($Image)
+        try {
+            $Graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $Graphics.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::Half
+            $Graphics.DrawImage($Icon, 0, 0, $Size, $Size)
+            $Image.Save((Join-Path $Assets.FullName "$Name.png"), [Drawing.Imaging.ImageFormat]::Png)
+        } finally { $Graphics.Dispose(); $Image.Dispose() }
+    }
 } finally { $Icon.Dispose() }
+
+# Index qualified filenames so the shell can select the right icon at runtime.
+$PriConfig = "$Stage.xml"
+& $MakePri createconfig /cf $PriConfig /dq en-US /pv 10.0.0 /o
+if ($LASTEXITCODE) { throw 'MakePri configuration failed' }
+# Keep every display scale in this single MSIX, without separate resource packs.
+$Config = [xml](Get-Content -LiteralPath $PriConfig -Raw)
+[void]$Config.resources.RemoveChild($Config.resources.packaging)
+$Config.Save($PriConfig)
+& $MakePri new /pr $Stage /cf $PriConfig /mn "$Stage\AppxManifest.xml" /of "$Stage\resources.pri" /o
+if ($LASTEXITCODE) { throw 'MakePri indexing failed' }
 
 $Package = Join-Path $Dist.FullName ("ZoomBagel_" + $Version + "_x64.msix")
 & $Tool.FullName pack /d $Stage /p $Package /o
