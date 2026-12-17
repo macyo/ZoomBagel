@@ -75,8 +75,8 @@ Windows PowerShell helper:
 
 ## Versioning and releases
 
-- Package version lives in `Cargo.toml` (currently **0.1.4**).
-- Public builds are intended to be cut from Git tags such as `v0.1.4`.
+- [Windows Store release](https://apps.microsoft.com/detail/9PHNHJ6Q0S36) · [Platform differences](https://github.com/macyo/ZoomBagel/issues?q=is%3Aissue+is%3Aopen+label%3Aparity)
+- Cargo and the Microsoft Store have independent version numbers.
 - Maintainer checklist: [docs/RELEASING.md](docs/RELEASING.md).
 - Signing / notarization status: [docs/SIGNING.md](docs/SIGNING.md) (credentials are **not** configured in CI yet; packages are **not Developer ID signed or notarized** — macOS may display a security warning; any ad-hoc signature is not a public trust signature).
 
