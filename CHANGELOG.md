@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### macOS fixes
+
+- Check microphone access and wait for fresh input before the countdown, even in a quiet room.
+- Show green microphone bars on a dark background so they stay visible over bright windows.
+
 ### 0.1.6 stability fixes
 
 - Check macOS screen recording access before the five-second countdown and prompt once per session.

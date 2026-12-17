@@ -22,6 +22,7 @@ pub fn empty_audio_levels() -> SharedAudioLevels {
 /// Idle preview meter. The recording stream takes over while recording.
 pub struct MicMeter {
     _stream: Stream,
+    pub received: Arc<AtomicBool>,
     pub levels: SharedAudioLevels,
     pub failed: Arc<AtomicBool>,
     pub device_key: Option<String>,
@@ -42,11 +43,14 @@ impl MicMeter {
         let failure = failed.clone();
         let on_error = move |_| failure.store(true, Ordering::Relaxed);
         let levels_c = Arc::clone(&levels);
+        let received = Arc::new(AtomicBool::new(false));
+        let fresh = received.clone();
+        let update = move |samples: &[f32]| preview_input(&levels_c, &fresh, samples);
 
         let stream = match sample_format {
             SampleFormat::F32 => device.build_input_stream(
                 &config,
-                move |data: &[f32], _| push_meter_levels(&levels_c, data),
+                move |data: &[f32], _| update(data),
                 on_error,
                 None,
             )?,
@@ -55,7 +59,7 @@ impl MicMeter {
                 move |data: &[i16], _| {
                     let samples: Vec<f32> =
                         data.iter().map(|&s| s as f32 / i16::MAX as f32).collect();
-                    push_meter_levels(&levels_c, &samples);
+                    update(&samples);
                 },
                 on_error,
                 None,
@@ -67,7 +71,7 @@ impl MicMeter {
                         .iter()
                         .map(|&s| (s as f32 / u16::MAX as f32) * 2.0 - 1.0)
                         .collect();
-                    push_meter_levels(&levels_c, &samples);
+                    update(&samples);
                 },
                 on_error,
                 None,
@@ -78,6 +82,7 @@ impl MicMeter {
 
         Ok(Self {
             _stream: stream,
+            received,
             levels,
             failed,
             device_key: device_name.map(str::to_string),
@@ -202,4 +207,38 @@ where
         move |_| error.store(true, Ordering::Relaxed),
         None,
     )?)
+}
+
+// CoreAudio can deliver zeroes when permission is denied. Silence alone
+// cannot distinguish that from a quiet room.
+#[cfg(target_os = "macos")]
+pub fn mic_authorized() -> bool {
+    use objc::{class, msg_send, sel, sel_impl};
+    #[link(name = "AVFoundation", kind = "framework")]
+    extern "C" {
+        static AVMediaTypeAudio: *mut objc::runtime::Object;
+    }
+    // SAFETY: AVMediaTypeAudio is an NSString constant. AVAuthorizationStatus
+    // is an NSInteger, with Authorized = 3.
+    let status: isize = unsafe {
+        msg_send![class!(AVCaptureDevice), authorizationStatusForMediaType: AVMediaTypeAudio]
+    };
+    status == 3
+}
+
+fn preview_input(levels: &SharedAudioLevels, received: &AtomicBool, samples: &[f32]) {
+    if !samples.is_empty() {
+        received.store(true, Ordering::Relaxed);
+        push_meter_levels(levels, samples);
+    }
+}
+
+#[test]
+fn quiet_input_is_valid_but_empty_callbacks_are_not() {
+    let levels = empty_audio_levels();
+    let received = AtomicBool::new(false);
+    preview_input(&levels, &received, &[]);
+    assert!(!received.load(Ordering::Relaxed));
+    preview_input(&levels, &received, &[0.0; 64]);
+    assert!(received.load(Ordering::Relaxed));
 }
