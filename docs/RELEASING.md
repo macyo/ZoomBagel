@@ -1,8 +1,73 @@
 # Releasing ZoomBagel
 
-Exact maintainer checklist for a trustworthy public download. Follow in order.
+## Daily workflow
 
-Versioning uses **SemVer** in `Cargo.toml` and Git tags such as **`v0.1.0`**.
+Use [GitHub Issues](https://github.com/macyo/ZoomBagel/issues) as the shared backlog.
+Search first. One issue describes one outcome. Add `parity` for shared behavior
+and `windows` or `macos` for each platform still needing work or verification.
+Use only the affected platform label for OS-specific work such as a Store icon.
+Keep reproduction steps, PRs, native test results and shipped versions together.
+
+1. Fetch both branches. Start a small topic branch from the appropriate remote
+   tip. Explicitly target `windows` or `macos` in each PR. GitHub defaults to Mac.
+2. Add a regression test where possible. Run `cargo test --locked` and update
+   Unreleased. Link with `Refs #123` so the first PR leaves shared work open.
+3. Review both GitHub Actions builds. CI compiles the same revision twice.
+   It cannot establish feature parity between two different branch tips.
+4. On the other machine, read the issue and inspect the source commit with
+   `git show <sha>`. Port the behavior to the native branch. Cherry-pick only
+   isolated portable changes. Preserve native permissions, overlays and packaging.
+5. Remove each platform label after its acceptance checks pass. Close the issue
+   once both outcomes are recorded or an intentional difference is explained.
+   Track rollout separately in a milestone for each shipment.
+
+[Open differences](https://github.com/macyo/ZoomBagel/issues?q=is%3Aissue+is%3Aopen+label%3Aparity)
+· [Mac queue](https://github.com/macyo/ZoomBagel/issues?q=is%3Aopen+is%3Aissue+label%3Amacos)
+· [Windows queue](https://github.com/macyo/ZoomBagel/issues?q=is%3Aopen+is%3Aissue+label%3Awindows)
+· [Release milestones](https://github.com/macyo/ZoomBagel/milestones)
+
+## Version and timing
+
+Batch polish and routine fixes. Prioritize data loss, privacy issues, crashes
+and broken recordings for a focused patch. Use the next minor for compatible
+features and a major for breaking changes. Bump once per release candidate,
+keeping the same candidate version during local iteration. Use a higher build
+for the next Store update. No release for documentation alone.
+
+| Channel | Source of version | Baseline in December 2026 |
+| --- | --- | --- |
+| Windows Store | windows branch, packaging/windows/AppxManifest.xml | 1.0.6.0 live, source 639e3ef |
+| Rust and Mac packaging | Cargo.toml package and packager versions, Cargo.lock | 0.1.6 on both branches, Mac source 327be7e |
+
+The Store reserves the last field at zero. From 1.0.6.0 use 1.0.7.0 for
+a fix or 1.1.0.0 for a new feature. A packaging-only change can leave Cargo
+unchanged. For Rust releases update both Cargo.toml entries and the lockfile.
+Record the exact source commit and both numbers in the release notes.
+
+## Native release checklist
+
+- [ ] Choose a platform milestone, review outstanding issues and freeze the candidate.
+- [ ] Confirm green CI for the candidate commit. Review bundled FFmpeg and notices.
+- [ ] Windows: run `./scripts/package-store.ps1` on the Windows branch with the
+      SDK and vendored FFmpeg installed. Record the MSIX SHA-256.
+- [ ] Mac: follow the macos branch signing guide for the Developer ID DMG.
+      Verify notarization and Gatekeeper on the distributed build.
+- [ ] Before distribution test install or upgrade, saved preferences, permission
+      denial, full screen and single window, countdown cancellation, moving the
+      bubble, camera off, microphone sync, MP4 playback and failed-export recovery.
+      Use a private test flight or trusted local test package if needed.
+- [ ] Update release notes, review privacy and rating answers if features changed,
+      and confirm publication timing before submission. For Windows choose
+      Start update on the existing Partner Center product and upload the tested MSIX.
+- [ ] After publication, test the public download. Record version, commit, date,
+      checksum and test results in the milestone. Close it after verification.
+      For a bad Store update, rebuild the last good code with a higher version.
+
+## Legacy GitHub draft packaging
+
+The checklist below applies only to the separate GitHub draft workflow.
+Pushing a `v*` tag builds both platforms from one commit. Do not use it for a
+single-platform Store or signed Mac release while the branches differ.
 
 ## Preconditions
 

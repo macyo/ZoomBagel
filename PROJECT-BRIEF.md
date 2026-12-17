@@ -6,28 +6,25 @@ ZoomBagel is a cross-platform, local-first Rust screen recorder that saves MP4 r
 
 ## Objectives
 
-- Produce safe, testable private-beta packages for Windows and macOS (not Developer ID signed or notarized).
-- Establish a reproducible release process before public distribution.
-- Later, add signing, macOS notarization, checksums, and public GitHub Releases.
+- Keep Windows and macOS recording behavior consistent and test each native package.
+- Ship Windows updates through Microsoft Store and verify Developer ID signing and notarization for Mac downloads.
 
 ## Audience and owner
 
 - **Owner:** Marcus H Eikeland.
-- **Initial audience:** invited private-beta testers.
 - **Public audience:** people who need a simple, local-first screen recorder.
 
 ## Current status
 
 - Canonical remote: `https://github.com/macyo/ZoomBagel.git`.
-- Packaging scripts and release documentation are present but uncommitted; they require local build validation and independent QA.
-- **No public release is authorised.** Current packages must be labelled private beta and **not Developer ID signed or notarized** until code signing and notarization are in place.
+- [Windows Store listing](https://apps.microsoft.com/detail/9PHNHJ6Q0S36)
+- [Open platform differences](https://github.com/macyo/ZoomBagel/issues?q=is%3Aissue+is%3Aopen+label%3Aparity)
 
 ## Next actions
 
-1. Validate the existing native packaging scripts without overwriting unrelated local work.
-2. Run the resulting package on clean test machines where available.
-3. Complete independent QA and address findings.
-4. Only then choose signing/notarization and public-release timing.
+1. Check the platform queue before planning a release.
+2. Test the installed package on its target OS and record the result.
+3. Verify distribution and update the release record.
 
 ## Constraints and risks
 
