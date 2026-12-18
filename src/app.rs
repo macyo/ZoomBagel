@@ -35,6 +35,7 @@ pub struct ZoomBagelApp {
     recorder: Option<Recorder>,
     #[cfg(target_os = "macos")]
     screen_permission: crate::capture::macos_capture::ScreenPermission,
+    mic_deadline: Option<Instant>,
     countdown_ends_at: Option<Instant>,
     pending_restart: bool,
     retry_camera: Instant,
@@ -99,6 +100,7 @@ impl ZoomBagelApp {
             recorder: None,
             #[cfg(target_os = "macos")]
             screen_permission: Default::default(),
+            mic_deadline: None,
             countdown_ends_at: None,
             pending_restart: false,
             retry_camera: Instant::now(),
@@ -245,8 +247,8 @@ impl ZoomBagelApp {
         )
     }
 
-    fn is_counting_down(&self) -> bool {
-        self.countdown_ends_at.is_some()
+    fn is_preparing(&self) -> bool {
+        self.mic_deadline.is_some() || self.countdown_ends_at.is_some()
     }
 
     fn countdown_secs_remaining(&self) -> Option<u32> {
@@ -264,7 +266,7 @@ impl ZoomBagelApp {
             self.error = Some(missing_ffmpeg_message().into());
             return;
         }
-        if self.is_recording() || self.is_counting_down() {
+        if self.is_recording() || self.is_preparing() {
             return;
         }
         #[cfg(target_os = "macos")]
@@ -281,6 +283,25 @@ impl ZoomBagelApp {
             }
         }
         self.error = None;
+        #[cfg(target_os = "macos")]
+        {
+            // A restart has just released the recorder's stream. Reopen the
+            // preview now instead of waiting for the usual retry interval.
+            self.retry_meter = Instant::now();
+            self.ensure_mic_meter();
+            if let Some(meter) = &self.mic_meter {
+                meter
+                    .received
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.status = "Checking microphone…".into();
+            self.mic_deadline = Some(Instant::now() + Duration::from_secs(3));
+        }
+        #[cfg(not(target_os = "macos"))]
+        self.start_timer();
+    }
+
+    fn start_timer(&mut self) {
         self.status = format!("Starting in {COUNTDOWN_SECS}...");
         self.countdown_ends_at = Some(Instant::now() + Duration::from_secs(COUNTDOWN_SECS));
     }
@@ -423,6 +444,7 @@ impl ZoomBagelApp {
     }
 
     fn cancel_countdown(&mut self) {
+        self.mic_deadline = None;
         self.countdown_ends_at = None;
         self.pending_restart = false;
         self.status = "Ready".into();
@@ -433,6 +455,29 @@ impl ZoomBagelApp {
     }
 
     fn poll_countdown(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "macos")]
+        if let Some(deadline) = self.mic_deadline {
+            use std::sync::atomic::Ordering::Relaxed;
+            let fresh = self.mic_meter.as_ref().and_then(|m| {
+                (m.device_key == self.settings.selected_mic && !m.failed.load(Relaxed))
+                    .then(|| m.received.load(Relaxed))
+            });
+            match mic_check(
+                crate::capture::audio::mic_authorized(),
+                fresh,
+                Instant::now() >= deadline,
+            ) {
+                Ok(false) => return,
+                Ok(true) => self.start_timer(),
+                Err(message) => {
+                    self.status = "Recording did not start".into();
+                    self.error = Some(message.into());
+                    self.mic_meter = None;
+                }
+            }
+            self.mic_deadline = None;
+            return;
+        }
         let Some(ends_at) = self.countdown_ends_at else {
             return;
         };
@@ -477,7 +522,7 @@ impl eframe::App for ZoomBagelApp {
         self.ensure_mic_meter();
         self.ensure_camera();
 
-        let session_active = self.is_recording() || self.is_counting_down();
+        let session_active = self.is_recording() || self.countdown_ends_at.is_some();
         // Keep ZoomBagel UI windows out of captures (legacy CG + DXGI paths).
         if session_active {
             exclude_app_windows_from_capture();
@@ -506,14 +551,14 @@ impl eframe::App for ZoomBagelApp {
         if self.settings.show_bubble
             || self.camera.is_some()
             || self.is_recording()
-            || self.is_counting_down()
+            || self.is_preparing()
         {
             ctx.request_repaint_after(Duration::from_millis(repaint_ms));
         }
 
         let hud = BubbleHudState {
             recording: self.is_recording(),
-            counting_down: self.is_counting_down(),
+            counting_down: self.is_preparing(),
             countdown_secs: self.countdown_secs_remaining(),
             elapsed: self
                 .recorder
@@ -539,7 +584,7 @@ impl eframe::App for ZoomBagelApp {
             self.begin_countdown();
         }
         if actions.stop {
-            if self.is_counting_down() {
+            if self.is_preparing() {
                 self.cancel_countdown_ui(ctx);
             } else {
                 self.stop_recording();
@@ -558,7 +603,7 @@ impl eframe::App for ZoomBagelApp {
         }
 
         // Re-check after bubble/HUD actions  countdown may have just started.
-        let session_active = self.is_recording() || self.is_counting_down();
+        let session_active = self.is_recording() || self.countdown_ends_at.is_some();
         // macOS: skip painting settings while hidden so the transparent GL root
         // doesn't reappear as a capture ghost.
         // Windows: keep painting normally (root stays visible + excluded).
@@ -595,7 +640,7 @@ impl eframe::App for ZoomBagelApp {
             }
 
             ui.horizontal(|ui| {
-                let busy = self.is_recording() || self.is_counting_down();
+                let busy = self.is_recording() || self.is_preparing();
                 if !busy {
                     if ui
                         .add_sized(
@@ -606,7 +651,7 @@ impl eframe::App for ZoomBagelApp {
                     {
                         self.begin_countdown();
                     }
-                } else if self.is_counting_down() {
+                } else if self.is_preparing() {
                     if ui
                         .add_sized(
                             [120.0, 36.0],
@@ -647,7 +692,7 @@ impl eframe::App for ZoomBagelApp {
             ui.add_space(8.0);
 
             egui::ScrollArea::vertical().show(ui, |ui| {
-                if self.is_recording() || self.is_counting_down() {
+                if self.is_recording() || self.is_preparing() {
                     ui.disable();
                 }
                 ui.heading("Capture");
@@ -854,4 +899,30 @@ fn truncate(s: &str, max: usize) -> String {
         t.push('…');
     }
     t
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn mic_check(authorized: bool, fresh: Option<bool>, expired: bool) -> Result<bool, &'static str> {
+    match (authorized, fresh, expired) {
+        (false, _, _) => Err(
+            "Allow ZoomBagel in System Settings → Privacy & Security → Microphone, then try again.",
+        ),
+        (_, None, _) => {
+            Err("Microphone unavailable. Refresh sources and select a connected microphone.")
+        }
+        (_, Some(true), _) => Ok(true),
+        (_, Some(false), true) => Err(
+            "No microphone samples received. Reconnect your microphone or select another input.",
+        ),
+        _ => Ok(false),
+    }
+}
+
+#[test]
+fn microphone_gate_requires_permission_and_fresh_samples() {
+    assert!(mic_check(false, Some(true), false).is_err());
+    assert!(mic_check(true, None, false).is_err());
+    assert_eq!(mic_check(true, Some(false), false), Ok(false));
+    assert!(mic_check(true, Some(false), true).is_err());
+    assert_eq!(mic_check(true, Some(true), false), Ok(true));
 }

@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### 0.1.6 stability fixes
+## [0.1.7] - 2026-12-18
+
+### macOS fixes
+
+- Drag ZoomBagel to Applications using the installer arrow, or double-click to install before recording permissions are requested.
+- Check microphone access and wait for fresh input before the countdown, even in a quiet room.
+- Show green microphone bars on a dark background so they stay visible over bright windows.
+
+## [0.1.6] - 2026-12-17
+
+### Stability fixes
 
 - Check macOS screen recording access before the five-second countdown and prompt once per session.
 - Use the ZoomBagel icon in Finder and while the app is running.

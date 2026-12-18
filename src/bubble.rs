@@ -327,6 +327,8 @@ fn draw_audio_oscillator(ui: &mut egui::Ui, levels: &[f32; METER_BARS]) {
     let (rect, _response) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter();
 
+    painter.rect_filled(rect.expand(2.0), 5.0, Color32::from_rgb(18, 32, 27));
+
     // Fold recent meter samples into 4 bars.
     let chunk = METER_BARS / BARS;
     let mut bars = [0.0f32; BARS];
@@ -351,7 +353,7 @@ fn draw_audio_oscillator(ui: &mut egui::Ui, levels: &[f32; METER_BARS]) {
         painter.rect_filled(
             egui::Rect::from_min_size(Pos2::new(x, y), Vec2::new(bar_w, h)),
             1.0,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 235),
+            Color32::from_rgb(40, 180, 110),
         );
     }
 }
