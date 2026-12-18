@@ -41,6 +41,14 @@ Get-AuthenticodeSignature .\dist\ZoomBagel_*_x64-setup.exe
 
 ## macOS signing and notarization
 
+Set up the Finder layout tool once from the repository root. Both local
+and notarized images use this layout and the Swift background renderer.
+
+```bash
+python3 -m venv target/dmg-tools
+target/dmg-tools/bin/python -m pip install -r packaging/dmg-requirements.txt
+```
+
 The default `./scripts/package-macos.sh` produces an ad-hoc build for local
 testing. CI uses this mode. For distribution, use the following steps on a
 Mac with the Developer ID Application certificate and its private key in

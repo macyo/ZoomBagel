@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### macOS fixes
 
+- Drag ZoomBagel to Applications using the installer arrow, or double-click to install before recording permissions are requested.
 - Check microphone access and wait for fresh input before the countdown, even in a quiet room.
 - Show green microphone bars on a dark background so they stay visible over bright windows.
 

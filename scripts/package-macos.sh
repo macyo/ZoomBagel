@@ -15,6 +15,12 @@ case "${1:-}" in
   *) echo "Usage: $0 [--notarize]" >&2; exit 2 ;;
 esac
 
+DMGBUILD="${DMGBUILD:-target/dmg-tools/bin/dmgbuild}"
+if [[ ! -x "$DMGBUILD" ]]; then
+  echo "Install dmgbuild per docs/SIGNING.md before packaging." >&2
+  exit 1
+fi
+
 if ! command -v cargo-packager >/dev/null 2>&1 && ! cargo packager --help >/dev/null 2>&1; then
   echo "Install cargo-packager first: cargo install cargo-packager --version 0.11.8 --locked" >&2
   exit 1
@@ -85,14 +91,16 @@ fi
 codesign --verify --deep --strict --verbose=2 "$APP"
 
 ditto "$APP" "$STAGE/ZoomBagel.app"
-ln -s /Applications "$STAGE/Applications"
+touch "$STAGE/.zoombagel-installer"
+swift packaging/dmg-background.swift "$STAGE"
 {
   printf 'ZoomBagel %s for %s\n%s\n\n' "$VERSION" "$PLATFORM" "$STATUS"
   cat packaging/macos-readme.txt
 } > "$STAGE/Read Me.txt"
 
 IMAGE="$WORK/ZoomBagel.dmg"
-hdiutil create -volname "ZoomBagel $VERSION" -srcfolder "$STAGE" -format UDZO "$IMAGE"
+"$DMGBUILD" -s packaging/dmg-settings.py -D "stage=$STAGE" \
+  "ZoomBagel $VERSION" "$IMAGE"
 if [[ "$SIGNER" != - ]]; then
   codesign --timestamp --sign "$SIGNER" --identifier com.macyo.zoombagel.dmg "$IMAGE"
   xcrun notarytool submit "$IMAGE" --keychain-profile "$PROFILE" --wait

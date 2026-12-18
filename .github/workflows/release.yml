@@ -91,6 +91,11 @@ jobs:
       - name: Build pinned LGPL FFmpeg (n7.1.1)
         run: ./scripts/build-ffmpeg-macos.sh
 
+      - name: Install Finder layout tools
+        run: |
+          python3 -m venv target/dmg-tools
+          target/dmg-tools/bin/python -m pip install -r packaging/dmg-requirements.txt
+
       - name: Package .app and .dmg (fail if FFmpeg missing)
         run: ./scripts/package-macos.sh
 

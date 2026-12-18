@@ -4,6 +4,8 @@
 mod app;
 mod bubble;
 mod capture;
+#[cfg(target_os = "macos")]
+mod installer;
 mod record;
 mod settings;
 
@@ -11,6 +13,10 @@ use app::ZoomBagelApp;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
+    #[cfg(target_os = "macos")]
+    if installer::handle_launch() {
+        return Ok(());
+    }
     // The OS releases the lock on exit, including after a crash.
     let _instance = match settings::instance_lock() {
         Ok(Some(lock)) => lock,
