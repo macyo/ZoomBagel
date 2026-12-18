@@ -92,7 +92,6 @@ codesign --verify --deep --strict --verbose=2 "$APP"
 
 ditto "$APP" "$STAGE/ZoomBagel.app"
 touch "$STAGE/.zoombagel-installer"
-swift packaging/dmg-background.swift "$STAGE"
 {
   printf 'ZoomBagel %s for %s\n%s\n\n' "$VERSION" "$PLATFORM" "$STATUS"
   cat packaging/macos-readme.txt
@@ -100,7 +99,7 @@ swift packaging/dmg-background.swift "$STAGE"
 
 IMAGE="$WORK/ZoomBagel.dmg"
 "$DMGBUILD" -s packaging/dmg-settings.py -D "stage=$STAGE" \
-  "ZoomBagel $VERSION" "$IMAGE"
+  "Install ZoomBagel $VERSION" "$IMAGE"
 if [[ "$SIGNER" != - ]]; then
   codesign --timestamp --sign "$SIGNER" --identifier com.macyo.zoombagel.dmg "$IMAGE"
   xcrun notarytool submit "$IMAGE" --keychain-profile "$PROFILE" --wait

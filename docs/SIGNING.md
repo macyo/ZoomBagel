@@ -42,7 +42,7 @@ Get-AuthenticodeSignature .\dist\ZoomBagel_*_x64-setup.exe
 ## macOS signing and notarization
 
 Set up the Finder layout tool once from the repository root. Both local
-and notarized images use this layout and the Swift background renderer.
+and notarized images use this layout and the Swift arrow renderer.
 
 ```bash
 python3 -m venv target/dmg-tools
