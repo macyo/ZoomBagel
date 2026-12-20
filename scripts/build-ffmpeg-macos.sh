@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a pinned LGPL FFmpeg for ZoomBagel (macOS / VideoToolbox).
+# Build a pinned LGPL FFmpeg for ZipBagel (macOS / VideoToolbox).
 # Does NOT enable GPL, nonfree, or version-3-only components. No libx264.
 set -euo pipefail
 

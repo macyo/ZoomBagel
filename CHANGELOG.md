@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Launch as ZipBagel on Apple Silicon with the same purple ring and recording workflow.
+- Start with fresh settings and save new recordings to Movies/ZipBagel with a zipbagel- prefix. Existing files stay in place.
+
 ## [0.1.7] - 2026-12-18
 
 ### macOS fixes

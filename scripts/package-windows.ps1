@@ -1,4 +1,4 @@
-# Build ZoomBagel NSIS installer with cargo-packager (bundled LGPL FFmpeg).
+# Build ZipBagel NSIS installer with cargo-packager (bundled LGPL FFmpeg).
 # Output is not Authenticode-signed; SmartScreen may warn.
 # Requires: Rust MSVC toolchain, cargo-packager 0.11.8, vendor FFmpeg from build-ffmpeg-windows.ps1
 $ErrorActionPreference = "Stop"

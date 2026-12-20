@@ -1,9 +1,9 @@
 [package]
-name = "zoombagel"
-version = "0.1.7"
+name = "zipbagel"
+version = "0.1.8"
 edition = "2021"
 description = "Cross-platform Loom-style screen recorder with circular webcam overlay"
-authors = ["ZoomBagel"]
+authors = ["ZipBagel"]
 license = "MIT"
 repository = "https://github.com/macyo/ZoomBagel"
 homepage = "https://github.com/macyo/ZoomBagel"
@@ -12,9 +12,9 @@ readme = "README.md"
 # Packaging via cargo-packager (macOS .app/.dmg, Windows NSIS).
 # Signing/notarization are NOT configured here — see docs/SIGNING.md.
 [package.metadata.packager]
-product-name = "ZoomBagel"
+product-name = "ZipBagel"
 identifier = "com.macyo.zoombagel"
-version = "0.1.7"
+version = "0.1.8"
 before-packaging-command = "cargo build --release"
 out-dir = "dist"
 icons = ["assets/icon.png"]

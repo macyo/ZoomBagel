@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a pinned LGPL FFmpeg for ZoomBagel (Windows / Media Foundation).
+# Build a pinned LGPL FFmpeg for ZipBagel (Windows / Media Foundation).
 # Does NOT enable GPL, nonfree, or version-3-only components. No libx264.
 # Run under MSYS2 MinGW64 (CI: shell: msys2 {0}). Requires: make, nasm, gcc, git.
 set -euo pipefail

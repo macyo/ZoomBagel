@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 const COUNTDOWN_SECS: u64 = 5;
 
-pub struct ZoomBagelApp {
+pub struct ZipBagelApp {
     settings: Settings,
     /// Last persisted snapshot — used to auto-save when anything changes.
     settings_saved: Settings,
@@ -48,7 +48,7 @@ pub struct ZoomBagelApp {
     error: Option<String>,
 }
 
-impl ZoomBagelApp {
+impl ZipBagelApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         let settings = Settings::load();
         let _ = settings.ensure_save_folder();
@@ -172,7 +172,7 @@ impl ZoomBagelApp {
                 self.mic_meter = Some(meter);
             }
             Err(err) => {
-                eprintln!("[zoombagel] mic meter unavailable: {err:#}");
+                eprintln!("[zipbagel] mic meter unavailable: {err:#}");
                 self.audio_levels = empty_audio_levels();
             }
         }
@@ -224,7 +224,7 @@ impl ZoomBagelApp {
                 }
             }
             Err(err) => {
-                eprintln!("[zoombagel] camera start failed: {err:#}");
+                eprintln!("[zipbagel] camera start failed: {err:#}");
                 self.camera = None;
                 self.retry_camera = Instant::now() + Duration::from_secs(3);
             }
@@ -505,7 +505,7 @@ impl ZoomBagelApp {
     }
 }
 
-impl eframe::App for ZoomBagelApp {
+impl eframe::App for ZipBagelApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         if cfg!(target_os = "macos") {
             // Shared across viewports on Mac so the bubble corners stay clear.
@@ -523,7 +523,7 @@ impl eframe::App for ZoomBagelApp {
         self.ensure_camera();
 
         let session_active = self.is_recording() || self.countdown_ends_at.is_some();
-        // Keep ZoomBagel UI windows out of captures (legacy CG + DXGI paths).
+        // Keep ZipBagel UI windows out of captures (legacy CG + DXGI paths).
         if session_active {
             exclude_app_windows_from_capture();
             // macOS can re-show the root between frames. Keep it hidden only
@@ -624,7 +624,7 @@ impl eframe::App for ZoomBagelApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.add_space(8.0);
             ui.heading(
-                RichText::new("ZoomBagel")
+                RichText::new("ZipBagel")
                     .size(32.0)
                     .color(Color32::from_rgb(140, 90, 220)),
             );
@@ -905,7 +905,7 @@ fn truncate(s: &str, max: usize) -> String {
 fn mic_check(authorized: bool, fresh: Option<bool>, expired: bool) -> Result<bool, &'static str> {
     match (authorized, fresh, expired) {
         (false, _, _) => Err(
-            "Allow ZoomBagel in System Settings → Privacy & Security → Microphone, then try again.",
+            "Allow ZipBagel in System Settings → Privacy & Security → Microphone, then try again.",
         ),
         (_, None, _) => {
             Err("Microphone unavailable. Refresh sources and select a connected microphone.")

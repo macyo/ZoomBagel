@@ -9,11 +9,11 @@ use std::{
     process::Command,
 };
 
-const DEST: &str = "/Applications/ZoomBagel.app";
+const DEST: &str = "/Applications/ZipBagel.app";
 
 fn installer_bundle(exe: &Path) -> Option<&Path> {
     let app = exe.ancestors().nth(3)?;
-    if !exe.ends_with("ZoomBagel.app/Contents/MacOS/zoombagel") {
+    if !exe.ends_with("ZipBagel.app/Contents/MacOS/zipbagel") {
         return None;
     }
     // A quarantined download may be running from a randomized read-only mount.
@@ -21,7 +21,7 @@ fn installer_bundle(exe: &Path) -> Option<&Path> {
     let on_image = app.starts_with("/Volumes")
         && app
             .parent()
-            .is_some_and(|volume| volume.join(".zoombagel-installer").is_file());
+            .is_some_and(|volume| volume.join(".zipbagel-installer").is_file());
     (on_image || (translocated && exe.iter().any(|c| c == "AppTranslocation"))).then_some(app)
 }
 
@@ -33,8 +33,8 @@ pub fn handle_launch() -> bool {
         return false;
     };
     if let Err(err) = offer_install(source, Path::new(DEST)) {
-        MessageDialog::new().set_title("ZoomBagel installation")
-            .set_description(format!("{err:#}\n\nYou can also drag ZoomBagel to Applications in Finder, then open it from there."))
+        MessageDialog::new().set_title("ZipBagel installation")
+            .set_description(format!("{err:#}\n\nYou can also drag ZipBagel to Applications in Finder, then open it from there."))
             .show();
     }
     true
@@ -45,7 +45,7 @@ fn offer_install(source: &Path, dest: &Path) -> Result<()> {
         Ok(metadata) => {
             ensure!(
                 metadata.is_dir(),
-                "Another item already uses the ZoomBagel name in Applications."
+                "Another item already uses the ZipBagel name in Applications."
             );
             true
         }
@@ -53,9 +53,9 @@ fn offer_install(source: &Path, dest: &Path) -> Result<()> {
         Err(err) => return Err(err.into()),
     };
     let (title, message, action) = if replace {
-        ("Replace ZoomBagel in Applications?", "This will replace the installed app with this copy and open it from Applications. Your recordings and settings will stay in place.", "Replace & Open")
+        ("Replace ZipBagel in Applications?", "This will replace the installed app with this copy and open it from Applications. Your recordings and settings will stay in place.", "Replace & Open")
     } else {
-        ("Move ZoomBagel to Applications?", "Install and open ZoomBagel from Applications before granting recording permissions. You can then eject the disk image.", "Move to Applications")
+        ("Move ZipBagel to Applications?", "Install and open ZipBagel from Applications before granting recording permissions. You can then eject the disk image.", "Move to Applications")
     };
     let answer = MessageDialog::new()
         .set_title(title)
@@ -66,19 +66,10 @@ fn offer_install(source: &Path, dest: &Path) -> Result<()> {
         return Ok(());
     }
 
-    let lock = crate::settings::instance_lock()?.context(
-        "ZoomBagel is running. Finish any recording and quit the app before installing.",
-    )?;
+    let lock = crate::settings::instance_lock()?
+        .context("ZipBagel is running. Finish any recording and quit the app before installing.")?;
     if replace {
-        // Only replace another ZoomBagel bundle. Never merge into an existing folder.
-        let result = Command::new("/usr/bin/plutil")
-            .args(["-extract", "CFBundleIdentifier", "raw"])
-            .arg(dest.join("Contents/Info.plist"))
-            .output()?;
-        ensure!(
-            result.status.success() && result.stdout.trim_ascii() == b"com.macyo.zoombagel",
-            "The existing item is not a ZoomBagel app."
-        );
+        verify_reinstall(dest)?;
     }
     install(source, dest, replace)?;
     drop(lock);
@@ -89,7 +80,25 @@ fn offer_install(source: &Path, dest: &Path) -> Result<()> {
         .status()?
         .success()
     {
-        bail!("ZoomBagel was installed. Open it from Applications.");
+        bail!("ZipBagel was installed. Open it from Applications.");
+    }
+    Ok(())
+}
+
+// The signing identifier alone is shared with the previous product.
+fn verify_reinstall(dest: &Path) -> Result<()> {
+    for (key, expected) in [
+        ("CFBundleIdentifier", "com.macyo.zoombagel"),
+        ("CFBundleExecutable", "zipbagel"),
+    ] {
+        let result = Command::new("/usr/bin/plutil")
+            .args(["-extract", key, "raw"])
+            .arg(dest.join("Contents/Info.plist"))
+            .output()?;
+        ensure!(
+            result.status.success() && result.stdout.trim_ascii() == expected.as_bytes(),
+            "The existing item is not a ZipBagel app."
+        );
     }
     Ok(())
 }
@@ -100,12 +109,12 @@ fn install(source: &Path, dest: &Path, replace: bool) -> Result<()> {
         .arg(
             dest.parent()
                 .context("Missing installation folder")?
-                .join(".ZoomBagel.XXXXXXXX"),
+                .join(".ZipBagel.XXXXXXXX"),
         )
         .output()?;
     ensure!(staging.status.success(), "Unable to write to Applications.");
     let folder = PathBuf::from(std::ffi::OsStr::from_bytes(staging.stdout.trim_ascii()));
-    let staged = folder.join("ZoomBagel.app");
+    let staged = folder.join("ZipBagel.app");
     let result = (|| {
         ensure!(
             Command::new("/usr/bin/ditto")
@@ -113,7 +122,7 @@ fn install(source: &Path, dest: &Path, replace: bool) -> Result<()> {
                 .arg(&staged)
                 .status()?
                 .success(),
-            "Could not copy ZoomBagel to Applications."
+            "Could not copy ZipBagel to Applications."
         );
         ensure!(
             Command::new("/usr/bin/codesign")
@@ -156,7 +165,7 @@ fn publish(staged: &Path, dest: &Path, replace: bool) -> Result<()> {
     let to = CString::new(dest.as_os_str().as_bytes())?;
     let flags = if replace { RENAME_SWAP } else { RENAME_EXCL };
     if unsafe { renamex_np(from.as_ptr(), to.as_ptr(), flags) } != 0 {
-        return Err(std::io::Error::last_os_error()).context("Unable to install ZoomBagel");
+        return Err(std::io::Error::last_os_error()).context("Unable to install ZipBagel");
     }
     Ok(())
 }
@@ -173,17 +182,34 @@ mod tests {
             "/Volumes/External/Apps",
         ] {
             assert!(installer_bundle(
-                &Path::new(root).join("ZoomBagel.app/Contents/MacOS/zoombagel")
+                &Path::new(root).join("ZipBagel.app/Contents/MacOS/zipbagel")
             )
             .is_none());
         }
-        assert!(installer_bundle(Path::new("/tmp/target/debug/zoombagel")).is_none());
-        assert!(installer_bundle(Path::new("/private/var/folders/xx/T/AppTranslocation/id/d/ZoomBagel.app/Contents/MacOS/zoombagel")).is_some());
+        assert!(installer_bundle(Path::new("/tmp/target/debug/zipbagel")).is_none());
+        assert!(installer_bundle(Path::new(
+            "/private/var/folders/xx/T/AppTranslocation/id/d/ZipBagel.app/Contents/MacOS/zipbagel"
+        ))
+        .is_some());
+    }
+
+    #[test]
+    fn shared_identifier_does_not_allow_replacing_a_different_app() {
+        let root = std::env::temp_dir().join(format!("zipbagel-reinstall-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("Contents")).unwrap();
+        for name in ["other", "zipbagel"] {
+            fs::write(root.join("Contents/Info.plist"), format!(
+                r#"<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.macyo.zoombagel</string><key>CFBundleExecutable</key><string>{name}</string></dict></plist>"#
+            )).unwrap();
+            assert_eq!(verify_reinstall(&root).is_ok(), name == "zipbagel");
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn replacement_is_explicit_and_atomic() {
-        let root = std::env::temp_dir().join(format!("zoom-install-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("zipbagel-install-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let dest = root.join("installed");
         let stage = root.join("stage");

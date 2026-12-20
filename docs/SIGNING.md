@@ -1,6 +1,6 @@
 # Code signing and notarization
 
-ZoomBagel’s CI **does not** currently perform Windows Authenticode signing or
+ZipBagel’s CI **does not** currently perform Windows Authenticode signing or
 macOS Developer ID signing / notarization. Until those credentials are
 configured and verified, treat release binaries as **not Developer ID signed
 or notarized**; macOS may display a security warning.
@@ -26,14 +26,14 @@ signtool sign `
   /tr http://timestamp.digicert.com `
   /td SHA256 `
   /a `
-  .\dist\ZoomBagel_*_x64-setup.exe
+  .\dist\ZipBagel_*_x64-setup.exe
 ```
 
 Verify:
 
 ```powershell
-signtool verify /pa /v .\dist\ZoomBagel_*_x64-setup.exe
-Get-AuthenticodeSignature .\dist\ZoomBagel_*_x64-setup.exe
+signtool verify /pa /v .\dist\ZipBagel_*_x64-setup.exe
+Get-AuthenticodeSignature .\dist\ZipBagel_*_x64-setup.exe
 ```
 
 **CI secrets (not wired yet):** e.g. `WINDOWS_CERT_PFX_BASE64`,
@@ -74,7 +74,7 @@ NOTARY_PROFILE="ZoomBagel" ./scripts/package-macos.sh --notarize
 The script signs FFmpeg first and then the app with hardened runtime and
 camera and microphone entitlements. It signs the disk image, submits it
 to Apple, staples and validates the ticket, and checks Gatekeeper for the
-disk image and app. Share the resulting `dist/ZoomBagel_*_notarized.dmg`
+disk image and app. Share the resulting `dist/ZipBagel_*_notarized.dmg`
 after the script succeeds. Only the DMG receives a stapled ticket. Its
 SHA-256 checksum is written beside it.
 
