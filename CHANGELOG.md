@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Windows 0.1.8 candidate (Store 1.0.8.0)
 
-- Rename ZoomBagel to ZipBagel on the existing Microsoft Store product.
+- Rename ZoomBagel to ZipBagel on the existing Microsoft Store product and launch it as ZipBagel.exe.
 - Start with fresh settings and save new recordings under Videos/ZipBagel by default.
   Previous recordings and preferences remain untouched. Select a custom folder again if needed.
 
