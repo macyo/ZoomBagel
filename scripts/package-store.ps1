@@ -7,7 +7,10 @@ $Tool = Get-ChildItem "$Sdk\Windows Kits\10\bin\*\x64\makeappx.exe" |
     Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
 if (!$Tool) { throw 'Install Windows SDK with MakeAppx.' }
 $Manifest = Join-Path $Root 'packaging\windows\AppxManifest.xml'
-$Version = ([xml](Get-Content -LiteralPath $Manifest -Raw)).Package.Identity.Version
+$PackageInfo = ([xml](Get-Content -LiteralPath $Manifest -Raw)).Package
+$Version = $PackageInfo.Identity.Version
+$AppExe = $PackageInfo.Applications.Application.Executable
+if ($AppExe -cne 'ZipBagel.exe') { throw 'Expected ZipBagel.exe as the Store launch target.' }
 if ($Version -notmatch '^\d+\.\d+\.\d+\.0$') { throw 'Reserve the last version field for the Store.' }
 $HostInfo = rustc -vV
 if ($HostInfo -notcontains 'host: x86_64-pc-windows-msvc') { throw 'Use x64 Windows MSVC Rust.' }
@@ -22,7 +25,7 @@ $Stage = Join-Path $Dist.FullName ("store-work-" + [guid]::NewGuid())
 $Bin = New-Item -ItemType Directory -Path "$Stage\resources\bin" -Force
 $Assets = New-Item -ItemType Directory -Path "$Stage\Assets"
 Copy-Item -LiteralPath $Manifest -Destination "$Stage\AppxManifest.xml"
-Copy-Item -LiteralPath $Exe -Destination $Stage
+Copy-Item -LiteralPath $Exe -Destination (Join-Path $Stage $AppExe)
 Copy-Item -LiteralPath "$Vendor\ffmpeg.exe" -Destination $Bin.FullName
 if (Test-Path -LiteralPath "$Vendor\libwinpthread-1.dll") {
     Copy-Item -LiteralPath "$Vendor\libwinpthread-1.dll" -Destination $Bin.FullName
@@ -58,7 +61,7 @@ try {
     }
 } finally { $Icon.Dispose() }
 
-$Package = Join-Path $Dist.FullName ("ZoomBagel_" + $Version + "_x64.msix")
+$Package = Join-Path $Dist.FullName ("ZipBagel_" + $Version + "_x64.msix")
 & $Tool.FullName pack /d $Stage /p $Package /o
 if ($LASTEXITCODE) { throw 'MakeAppx packaging failed' }
 Get-FileHash -LiteralPath $Package -Algorithm SHA256

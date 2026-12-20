@@ -1,4 +1,4 @@
-//! macOS display capture that drops ZoomBagel windows from the frame.
+//! macOS display capture that drops ZipBagel windows from the frame.
 //!
 //! xcap uses `OptionAll`, which can still grab ordered-out / transparent GL
 //! windows (settings "ghost"). We capture on-screen windows, then for every
@@ -117,14 +117,14 @@ pub fn ensure_screen_capture_access() -> Result<()> {
         return Ok(());
     }
     Err(anyhow!(
-        "Screen Recording permission is not granted for this ZoomBagel build.\n\n\
+        "Screen Recording permission is not granted for this ZipBagel build.\n\n\
          Open System Settings → Privacy & Security → Screen & System Audio Recording,\n\
-         remove ZoomBagel if listed, then enable it again and retry.\n\n\
+         remove ZipBagel if listed, then enable it again and retry.\n\n\
          (Rebuilds can invalidate a previous grant until you toggle it.)"
     ))
 }
 
-/// Capture a display by active-display list index, omitting ZoomBagel windows.
+/// Capture a display by active-display list index, omitting ZipBagel windows.
 pub fn capture_display(index: usize) -> Result<(RgbaImage, i32, i32)> {
     let mut displays = [0u32; 32];
     let mut count = 0u32;

@@ -1,8 +1,8 @@
-# ZoomBagel
+# ZipBagel
 
 > Project status and release constraints: see [PROJECT-BRIEF.md](PROJECT-BRIEF.md).
 
-**ZoomBagel** is a free, local-first screen recorder with a circular webcam bubble. Capture your screen or a window, overlay a draggable webcam preview, and export an H.264 MP4 with microphone audio — on your machine, without an account or cloud upload from the app.
+**ZipBagel** is a free, local-first screen recorder with a circular webcam bubble. Capture your screen or a window, overlay a draggable webcam preview, and export an H.264 MP4 with microphone audio — on your machine, without an account or cloud upload from the app.
 
 Source: [github.com/macyo/ZoomBagel](https://github.com/macyo/ZoomBagel)
 
@@ -13,11 +13,11 @@ Source: [github.com/macyo/ZoomBagel](https://github.com/macyo/ZoomBagel)
 - Webcam burned into the exported video
 - Microphone audio in the MP4
 - Low / Medium / High quality presets
-- Save folder picker (defaults to `Movies/ZoomBagel` on macOS, `Videos/ZoomBagel` on Windows)
+- Save folder picker (defaults to `Movies/ZipBagel` on macOS, `Videos/ZipBagel` on Windows)
 
 ## Local-first
 
-ZoomBagel records and encodes on your computer. The application does not require a ZoomBagel account and does not upload recordings to a ZoomBagel service. OS permission prompts (camera, microphone, screen recording) are expected and documented in [docs/SECURITY-AND-PRIVACY.md](docs/SECURITY-AND-PRIVACY.md).
+ZipBagel records and encodes on your computer. The application does not require a ZipBagel account and does not upload recordings to a ZipBagel service. OS permission prompts (camera, microphone, screen recording) are expected and documented in [docs/SECURITY-AND-PRIVACY.md](docs/SECURITY-AND-PRIVACY.md).
 
 ## Prerequisites
 
@@ -36,7 +36,7 @@ Release packages ship a pinned **LGPL** FFmpeg build (tag `n7.1.1`) under app re
 
 **No `libx264`.** See [docs/FFMPEG-DISTRIBUTION.md](docs/FFMPEG-DISTRIBUTION.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-When running from source (`cargo run`) without a packaged Resources tree, ZoomBagel falls back to `ffmpeg` on your `PATH` so local development still works:
+When running from source (`cargo run`) without a packaged Resources tree, ZipBagel falls back to `ffmpeg` on your `PATH` so local development still works:
 
 ```bash
 # macOS (Homebrew) — developers only

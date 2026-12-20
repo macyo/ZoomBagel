@@ -1,6 +1,6 @@
 # Code signing and notarization (placeholders)
 
-ZoomBagel’s CI **does not** currently perform Windows Authenticode signing or
+ZipBagel’s CI **does not** currently perform Windows Authenticode signing or
 macOS Developer ID signing / notarization. Until those credentials are
 configured and verified, treat release binaries as **not Developer ID signed
 or notarized**; macOS may display a security warning.
@@ -69,8 +69,8 @@ and `notarytool` / `stapler` (Xcode).
 
 ```bash
 # PLACEHOLDER — replace identity name and paths
-APP="dist/ZoomBagel.app"
-DMG="dist/ZoomBagel_0.1.0_aarch64.dmg"   # actual filename may vary
+APP="dist/ZipBagel.app"
+DMG="dist/ZipBagel_0.1.0_aarch64.dmg"   # actual filename may vary
 
 codesign --force --deep --options runtime \
   --sign "Developer ID Application: EXAMPLE (TEAMID)" \

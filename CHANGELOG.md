@@ -1,11 +1,17 @@
 # Changelog
 
-All notable changes to ZoomBagel are documented in this file.
+All notable changes to ZipBagel are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Windows 0.1.8 candidate (Store 1.0.8.0)
+
+- Rename ZoomBagel to ZipBagel on the existing Microsoft Store product and launch it as ZipBagel.exe.
+- Start with fresh settings and save new recordings under Videos/ZipBagel by default.
+  Previous recordings and preferences remain untouched. Select a custom folder again if needed.
 
 ### 0.1.6 stability fixes
 

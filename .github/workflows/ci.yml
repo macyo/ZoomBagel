@@ -1,4 +1,4 @@
-# Continuous integration — build ZoomBagel on macOS and Windows.
+# Continuous integration — build ZipBagel on macOS and Windows.
 # Permissions are read-only; no release publishing here.
 name: CI
 

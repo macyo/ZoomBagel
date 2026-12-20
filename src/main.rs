@@ -7,7 +7,7 @@ mod capture;
 mod record;
 mod settings;
 
-use app::ZoomBagelApp;
+use app::ZipBagelApp;
 use eframe::egui;
 use std::sync::Arc;
 
@@ -18,8 +18,8 @@ fn main() -> eframe::Result<()> {
         Ok(None) => return Ok(()),
         Err(err) => {
             rfd::MessageDialog::new()
-                .set_title("ZoomBagel")
-                .set_description(format!("Cannot open ZoomBagel settings: {err}"))
+                .set_title("ZipBagel")
+                .set_description(format!("Cannot open ZipBagel settings: {err}"))
                 .show();
             return Ok(());
         }
@@ -33,7 +33,7 @@ fn main() -> eframe::Result<()> {
     // Windows: keep the root opaque — transparent + multi-viewport caused an
     // endless DWM window cascade on some machines.
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("ZoomBagel")
+        .with_title("ZipBagel")
         .with_inner_size([440.0, 720.0])
         .with_min_inner_size([380.0, 560.0])
         .with_icon(Arc::new(app_icon));
@@ -47,8 +47,8 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "ZoomBagel",
+        "ZipBagel",
         options,
-        Box::new(|cc| Ok(Box::new(ZoomBagelApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(ZipBagelApp::new(cc)))),
     )
 }
