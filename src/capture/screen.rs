@@ -65,7 +65,9 @@ pub fn list_windows() -> Result<Vec<WindowInfo>> {
             continue;
         };
         if title.trim().is_empty()
+            // The Store package keeps its original executable name.
             || app_name.to_lowercase().contains("zoombagel")
+            || app_name.to_lowercase().contains("zipbagel")
             || width < 64
             || height < 64
         {
@@ -107,7 +109,7 @@ struct MacDisplayStream {
 #[cfg(target_os = "macos")]
 impl MacDisplayStream {
     fn start(index: usize, fps: u32) -> Result<Self> {
-        // Caller must surface ZoomBagel windows on the *main* thread before this
+        // Caller must surface ZipBagel windows on the *main* thread before this
         // so ScreenCaptureKit's excludes_own_windows can see them. Do not touch
         // NSWindow from this record-thread path (AppKit will trap).
         crate::capture::macos_capture::ensure_screen_capture_access()?;
@@ -130,7 +132,7 @@ impl MacDisplayStream {
         let (recorder, rx) = m.video_recorder_with_options(options).map_err(|e| {
             anyhow!(
                 "ScreenCaptureKit recorder: {e}\n\n\
-                     If you already enabled Screen Recording, remove ZoomBagel from \
+                     If you already enabled Screen Recording, remove ZipBagel from \
                      System Settings → Privacy & Security → Screen & System Audio Recording, \
                      enable it again, then retry (rebuilds often need a fresh grant)."
             )
@@ -138,7 +140,7 @@ impl MacDisplayStream {
         recorder.start().map_err(|e| {
             anyhow!(
                 "starting ScreenCaptureKit: {e}\n\n\
-                 Toggle Screen Recording for ZoomBagel off/on in System Settings, then retry."
+                 Toggle Screen Recording for ZipBagel off/on in System Settings, then retry."
             )
         })?;
 
@@ -146,7 +148,7 @@ impl MacDisplayStream {
         let latest_c = Arc::clone(&latest);
         let (stop_tx, stop_rx) = mpsc::channel();
         let drain = thread::Builder::new()
-            .name("zoombagel-sck-drain".into())
+            .name("zipbagel-sck-drain".into())
             .spawn(move || drain_frames(rx, stop_rx, latest_c))
             .context("spawning ScreenCaptureKit drain")?;
 

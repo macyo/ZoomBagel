@@ -98,11 +98,11 @@ impl Recorder {
         let started_at = Instant::now();
 
         let join = thread::Builder::new()
-            .name("zoombagel-record".into())
+            .name("zipbagel-record".into())
             .spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(||
                     run_recording(config, stop_c, discard_c, Arc::clone(&state_c))
-                )).unwrap_or_else(|_| Err(anyhow::anyhow!("Recording interrupted. Check .zoombagel-tmp in your save folder for recovery files.")));
+                )).unwrap_or_else(|_| Err(anyhow::anyhow!("Recording interrupted. Check .zipbagel-tmp in your save folder for recovery files.")));
                 let mut guard = state_c.lock().unwrap();
                 match result {
                     Ok(Some((path, warning))) => *guard = RecordState::Done(path, warning),

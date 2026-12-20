@@ -15,6 +15,7 @@ Cargo.lock.bak
 
 # Local recordings / temp
 .zoombagel-tmp/
+.zipbagel-tmp/
 *.mp4
 *.wav
 *.mov

@@ -17,7 +17,7 @@ impl Preflight {
         let active = Arc::new(());
         let token = Arc::downgrade(&active);
         std::thread::Builder::new()
-            .name("zoombagel-preflight".into())
+            .name("zipbagel-preflight".into())
             .spawn(move || {
                 // Use the recording backends. Do not write the probe to disk.
                 let check = check_screen(target).and_then(|_| {

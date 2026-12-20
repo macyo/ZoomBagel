@@ -58,7 +58,7 @@ try {
     }
 } finally { $Icon.Dispose() }
 
-$Package = Join-Path $Dist.FullName ("ZoomBagel_" + $Version + "_x64.msix")
+$Package = Join-Path $Dist.FullName ("ZipBagel_" + $Version + "_x64.msix")
 & $Tool.FullName pack /d $Stage /p $Package /o
 if ($LASTEXITCODE) { throw 'MakeAppx packaging failed' }
 Get-FileHash -LiteralPath $Package -Algorithm SHA256

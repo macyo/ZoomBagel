@@ -1,8 +1,8 @@
-# ZoomBagel — Project Brief
+# ZipBagel — Project Brief
 
 ## What it is
 
-ZoomBagel is a cross-platform, local-first Rust screen recorder that saves MP4 recordings locally. The public product promise is that the core recorder remains free to download and use, without ads, a required account, or a forced cloud plan.
+ZipBagel is a cross-platform, local-first Rust screen recorder that saves MP4 recordings locally. The public product promise is that the core recorder remains free to download and use, without ads, a required account, or a forced cloud plan.
 
 ## Objectives
 

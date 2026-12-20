@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-pub const BUBBLE_TITLE: &str = "ZoomBagel Camera";
-pub const MAIN_TITLE: &str = "ZoomBagel";
+pub const BUBBLE_TITLE: &str = "ZipBagel Camera";
+pub const MAIN_TITLE: &str = "ZipBagel";
 pub const HUD_HEIGHT: f32 = 52.0;
 /// Windows layered-window color key - painted in "empty" bubble pixels so they
 /// disappear. Avoid using this exact RGB for ring/button colors.
@@ -35,7 +35,7 @@ pub struct BubbleHudActions {
 }
 
 fn bubble_viewport_id() -> ViewportId {
-    ViewportId::from_hash_of("zoombagel_webcam_bubble")
+    ViewportId::from_hash_of("zipbagel_webcam_bubble")
 }
 
 struct BubblePaintCache {
@@ -152,7 +152,7 @@ pub fn show_bubble_viewport(
                         } else {
                             cache.diameter_px = diameter_px;
                             cache.texture = Some(ctx.load_texture(
-                                "zoombagel_bubble_preview",
+                                "zipbagel_bubble_preview",
                                 color,
                                 egui::TextureOptions::LINEAR,
                             ));
@@ -172,7 +172,7 @@ pub fn show_bubble_viewport(
                 };
                 let response = ui.interact(
                     response.rect,
-                    Id::new("zoombagel_bubble_drag"),
+                    Id::new("zipbagel_bubble_drag"),
                     Sense::click_and_drag(),
                 );
 
@@ -366,7 +366,7 @@ fn paint_countdown_in_circle(ui: &egui::Ui, rect: egui::Rect, secs: u32) {
     );
 }
 
-/// Tiny 4-bar oscillator - ZoomBagel green so it stays visible on light desks.
+/// Tiny 4-bar oscillator - ZipBagel green so it stays visible on light desks.
 fn draw_audio_oscillator(ui: &mut egui::Ui, levels: &[f32; METER_BARS]) {
     const BARS: usize = 4;
     let size = Vec2::new(26.0, 32.0);
@@ -431,7 +431,7 @@ fn maybe_apply_native_bubble_chrome(window_size: Vec2, first: bool) {
     }
 }
 
-/// Re-apply capture exclusion for ZoomBagel UI windows (call while recording).
+/// Re-apply capture exclusion for ZipBagel UI windows (call while recording).
 pub fn exclude_app_windows_from_capture() {
     #[cfg(any(windows, target_os = "macos"))]
     {
@@ -440,7 +440,7 @@ pub fn exclude_app_windows_from_capture() {
     }
 }
 
-/// Briefly surface ZoomBagel windows so ScreenCaptureKit can list them for
+/// Briefly surface ZipBagel windows so ScreenCaptureKit can list them for
 /// `excludes_own_windows` (ordered-out windows are skipped by that filter).
 #[cfg(target_os = "macos")]
 pub fn surface_own_windows_for_exclusion() {

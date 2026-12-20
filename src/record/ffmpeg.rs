@@ -25,7 +25,7 @@ fn ffmpeg_binary_name() -> &'static str {
 
 /// Bundled FFmpeg path relative to the running executable.
 ///
-/// - macOS app: `ZoomBagel.app/Contents/MacOS/<bin>` → `../Resources/bin/ffmpeg`
+/// - macOS app: `ZipBagel.app/Contents/MacOS/<bin>` → `../Resources/bin/ffmpeg`
 /// - Windows installer: `<install_dir>/<bin>.exe` → `resources/bin/ffmpeg.exe`
 pub fn bundled_ffmpeg_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -70,7 +70,7 @@ fn path_ffmpeg() -> Option<PathBuf> {
 
 /// Resolve FFmpeg for recording.
 ///
-/// Prefers the binary packaged with ZoomBagel. Falls back to `PATH` only so
+/// Prefers the binary packaged with ZipBagel. Falls back to `PATH` only so
 /// `cargo run` / developer machines keep working when Resources are absent.
 pub fn ffmpeg_path() -> Option<PathBuf> {
     if let Some(bundled) = bundled_ffmpeg_path() {
@@ -83,7 +83,7 @@ pub fn ffmpeg_path() -> Option<PathBuf> {
 }
 
 pub fn missing_ffmpeg_message() -> &'static str {
-    "ZoomBagel's encoder is missing from this installation. Reinstall ZoomBagel; \
+    "ZipBagel's encoder is missing from this installation. Reinstall ZipBagel; \
      end users should not need a separate FFmpeg install."
 }
 
@@ -111,7 +111,7 @@ fn pick_video_codec(ffmpeg: &Path) -> Result<String> {
         .output()
         .with_context(|| format!("probing encoders via {}", ffmpeg.display()))?;
     if !output.status.success() {
-        bail!("FFmpeg could not start correctly ({}). Check the bundled runtime files or reinstall ZoomBagel. {}", output.status, String::from_utf8_lossy(&output.stderr));
+        bail!("FFmpeg could not start correctly ({}). Check the bundled runtime files or reinstall ZipBagel. {}", output.status, String::from_utf8_lossy(&output.stderr));
     }
     let text = String::from_utf8_lossy(&output.stdout);
     if text.contains(want) {
@@ -119,7 +119,7 @@ fn pick_video_codec(ffmpeg: &Path) -> Result<String> {
     }
     bail!(
         "Bundled FFmpeg does not provide required encoder `{want}`. \
-         This ZoomBagel build cannot encode H.264 on this machine."
+         This ZipBagel build cannot encode H.264 on this machine."
     );
 }
 
@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn resolver_prefers_bundled_layout_when_present() {
         let tmp =
-            std::env::temp_dir().join(format!("zoombagel-ffmpeg-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("zipbagel-ffmpeg-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         #[cfg(target_os = "macos")]
         {
@@ -391,7 +391,7 @@ mod tests {
             let resources_bin = tmp.join("Contents").join("Resources").join("bin");
             fs::create_dir_all(&macos).unwrap();
             fs::create_dir_all(&resources_bin).unwrap();
-            let fake_exe = macos.join("zoombagel");
+            let fake_exe = macos.join("zipbagel");
             let fake_ff = resources_bin.join("ffmpeg");
             fs::write(&fake_exe, b"exe").unwrap();
             fs::write(&fake_ff, b"ffmpeg").unwrap();
@@ -411,7 +411,7 @@ mod tests {
         {
             let bin = tmp.join("resources").join("bin");
             fs::create_dir_all(&bin).unwrap();
-            let fake_exe = tmp.join("zoombagel.exe");
+            let fake_exe = tmp.join("zipbagel.exe");
             let fake_ff = bin.join("ffmpeg.exe");
             fs::write(&fake_exe, b"exe").unwrap();
             fs::write(&fake_ff, b"ffmpeg").unwrap();
