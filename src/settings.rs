@@ -146,13 +146,13 @@ impl Settings {
     pub fn next_output_path(&self) -> Result<PathBuf> {
         self.ensure_save_folder()?;
         let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
-        Ok(self.save_folder.join(format!("zoombagel-{stamp}.mp4")))
+        Ok(self.save_folder.join(format!("zipbagel-{stamp}.mp4")))
     }
 }
 
 // Never wipe a shared scratch folder. Failed takes can be recovered after restart.
 pub fn recording_tmp_dir(save_folder: &Path) -> PathBuf {
-    save_folder.join(".zoombagel-tmp")
+    save_folder.join(".zipbagel-tmp")
 }
 
 pub fn instance_lock() -> Result<Option<fs::File>> {
@@ -190,36 +190,58 @@ pub fn settings_path() -> PathBuf {
 
 fn dirs_config() -> PathBuf {
     if let Some(base) = std::env::var_os("APPDATA") {
-        return PathBuf::from(base).join("ZoomBagel");
+        return PathBuf::from(base).join("ZipBagel");
     }
     if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home).join(".config").join("zoombagel");
+        return PathBuf::from(home).join(".config").join("zipbagel");
     }
-    PathBuf::from(".").join("zoombagel-config")
+    PathBuf::from(".").join("zipbagel-config")
 }
 
 pub fn default_save_folder() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
         if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join("Movies").join("ZoomBagel");
+            return PathBuf::from(home).join("Movies").join("ZipBagel");
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
         if let Some(profile) = std::env::var_os("USERPROFILE") {
-            return PathBuf::from(profile).join("Videos").join("ZoomBagel");
+            return PathBuf::from(profile).join("Videos").join("ZipBagel");
         }
         if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join("Videos").join("ZoomBagel");
+            return PathBuf::from(home).join("Videos").join("ZipBagel");
         }
     }
-    PathBuf::from(".").join("ZoomBagelRecordings")
+    PathBuf::from(".").join("ZipBagelRecordings")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zipbagel_uses_fresh_recording_and_settings_paths() {
+        let folder = std::env::temp_dir();
+        let settings = Settings {
+            save_folder: folder.clone(),
+            ..Default::default()
+        };
+        let path = settings.next_output_path().unwrap();
+        assert!(path
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("zipbagel-"));
+        assert_eq!(path.extension().unwrap(), "mp4");
+        assert_eq!(recording_tmp_dir(&folder), folder.join(".zipbagel-tmp"));
+        for dir in [dirs_config(), default_save_folder()] {
+            let leaf = dir.file_name().unwrap().to_string_lossy().to_lowercase();
+            assert!(leaf.starts_with("zipbagel"));
+        }
+    }
 
     #[test]
     fn window_id_is_session_only() {

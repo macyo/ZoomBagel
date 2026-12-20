@@ -1,4 +1,4 @@
-# Build a pinned LGPL FFmpeg for ZoomBagel (Windows / Media Foundation).
+# Build a pinned LGPL FFmpeg for ZipBagel (Windows / Media Foundation).
 # Wrapper: prefers MSYS2 bash + scripts/build-ffmpeg-windows.sh (same path as CI).
 # Does NOT enable GPL, nonfree, or version-3-only components. No libx264.
 $ErrorActionPreference = "Stop"

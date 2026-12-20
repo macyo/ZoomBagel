@@ -1,10 +1,10 @@
 # Security and privacy
 
-ZoomBagel is a **local-first** screen recorder. Recording, compositing, and encoding happen on your computer. The app does not require a ZoomBagel account and does not upload your recordings to a ZoomBagel cloud service.
+ZipBagel is a **local-first** screen recorder. Recording, compositing, and encoding happen on your computer. The app does not require a ZipBagel account and does not upload your recordings to a ZipBagel cloud service.
 
-## What ZoomBagel accesses
+## What ZipBagel accesses
 
-Depending on OS prompts and your settings, ZoomBagel may use:
+Depending on OS prompts and your settings, ZipBagel may use:
 
 | Permission | Why |
 |------------|-----|
@@ -34,7 +34,7 @@ or publicly mirrored.
 
 ## FFmpeg
 
-Release packages include a **bundled LGPL FFmpeg** binary built from a pinned upstream tag (see [FFMPEG-DISTRIBUTION.md](FFMPEG-DISTRIBUTION.md)). ZoomBagel runs that binary as a subprocess for encode/mux. Developer builds may fall back to `ffmpeg` on `PATH` when Resources are absent.
+Release packages include a **bundled LGPL FFmpeg** binary built from a pinned upstream tag (see [FFMPEG-DISTRIBUTION.md](FFMPEG-DISTRIBUTION.md)). ZipBagel runs that binary as a subprocess for encode/mux. Developer builds may fall back to `ffmpeg` on `PATH` when Resources are absent.
 
 ## Reporting vulnerabilities
 

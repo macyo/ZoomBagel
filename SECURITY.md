@@ -12,13 +12,13 @@ Email: **eikeland.marcus@gmail.com** with:
 
 - A short description of the issue
 - Steps to reproduce (if possible)
-- Affected OS / ZoomBagel version or commit
+- Affected OS / ZipBagel version or commit
 
 You should receive an acknowledgement within a few days. Please give us reasonable time to investigate and ship a fix before public disclosure.
 
 ## Scope
 
-In scope: ZoomBagel application code, packaging scripts, and GitHub Actions workflows in this repository.
+In scope: ZipBagel application code, packaging scripts, and GitHub Actions workflows in this repository.
 
 Out of scope: developer-only `PATH` FFmpeg installs, unrelated OS bugs, or counsel-level clearance of LGPL redistribution (see `docs/FFMPEG-DISTRIBUTION.md`).
 

@@ -34,10 +34,10 @@ impl CameraHandle {
         let stop_clone = Arc::clone(&stop);
 
         let join = thread::Builder::new()
-            .name("zoombagel-camera".into())
+            .name("zipbagel-camera".into())
             .spawn(move || {
                 if let Err(err) = camera_loop(device_index, frame_clone, stop_clone) {
-                    eprintln!("[zoombagel] camera error: {err:#}");
+                    eprintln!("[zipbagel] camera error: {err:#}");
                 }
             })
             .context("spawning camera thread")?;

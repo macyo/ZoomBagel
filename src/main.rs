@@ -9,7 +9,7 @@ mod installer;
 mod record;
 mod settings;
 
-use app::ZoomBagelApp;
+use app::ZipBagelApp;
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
@@ -23,8 +23,8 @@ fn main() -> eframe::Result<()> {
         Ok(None) => return Ok(()),
         Err(err) => {
             rfd::MessageDialog::new()
-                .set_title("ZoomBagel")
-                .set_description(format!("Cannot open ZoomBagel settings: {err}"))
+                .set_title("ZipBagel")
+                .set_description(format!("Cannot open ZipBagel settings: {err}"))
                 .show();
             return Ok(());
         }
@@ -35,7 +35,7 @@ fn main() -> eframe::Result<()> {
         // Request an alpha-capable GL config so the webcam bubble viewport can
         // actually be transparent (secondary viewports reuse this config).
         viewport: egui::ViewportBuilder::default()
-            .with_title("ZoomBagel")
+            .with_title("ZipBagel")
             .with_inner_size([440.0, 720.0])
             .with_min_inner_size([380.0, 560.0])
             .with_transparent(true)
@@ -44,8 +44,8 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "ZoomBagel",
+        "ZipBagel",
         options,
-        Box::new(|cc| Ok(Box::new(ZoomBagelApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(ZipBagelApp::new(cc)))),
     )
 }

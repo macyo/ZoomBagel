@@ -6,9 +6,9 @@ stage = defines["stage"]
 guide = "Drag to install.txt"
 format = "UDZO"
 files = [
-    os.path.join(stage, "ZoomBagel.app"),
+    os.path.join(stage, "ZipBagel.app"),
     (os.path.join(stage, "Read Me.txt"), guide),
-    os.path.join(stage, ".zoombagel-installer"),
+    os.path.join(stage, ".zipbagel-installer"),
 ]
 symlinks = {"Applications": "/Applications"}
 hide_extensions = [guide]
@@ -16,7 +16,7 @@ window_rect = ((180, 140), (620, 304))
 icon_size = 100
 text_size = 14
 icon_locations = {
-    "ZoomBagel.app": (116, 110),
+    "ZipBagel.app": (116, 110),
     guide: (310, 110),
     "Applications": (504, 110),
 }

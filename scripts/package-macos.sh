@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build ZoomBagel .app + .dmg with cargo-packager (bundled LGPL FFmpeg).
+# Build ZipBagel .app + .dmg with cargo-packager (bundled LGPL FFmpeg).
 # Default builds use ad-hoc signing. For --notarize see docs/SIGNING.md.
 # Requires: rustup, cargo-packager 0.11.8, vendor FFmpeg from scripts/build-ffmpeg-macos.sh
 set -euo pipefail
@@ -41,15 +41,15 @@ case "$ARCH" in
 esac
 
 mkdir -p dist
-rm -rf dist/ZoomBagel.app
+rm -rf dist/ZipBagel.app
 
 # 1) Build the .app only — do NOT create the DMG yet. Signing must happen before
 # the disk image is frozen (v0.1.0 shipped a DMG with a pre-sign linker identity).
 cargo packager --release --formats app
 
-APP=dist/ZoomBagel.app
+APP=dist/ZipBagel.app
 if [[ ! -d "$APP" ]]; then
-  echo "ERROR: ZoomBagel.app not found under dist/" >&2
+  echo "ERROR: ZipBagel.app not found under dist/" >&2
   exit 1
 fi
 FF="$APP/Contents/Resources/bin/ffmpeg"
@@ -69,8 +69,8 @@ echo "Verified bundled FFmpeg: $FF"
 }
 
 # Match the running app icon and the Finder/Dock icon.
-cp assets/icon.icns "$APP/Contents/Resources/ZoomBagel.icns"
-plutil -replace CFBundleIconFile -string ZoomBagel "$APP/Contents/Info.plist"
+cp assets/icon.icns "$APP/Contents/Resources/ZipBagel.icns"
+plutil -replace CFBundleIconFile -string ZipBagel "$APP/Contents/Info.plist"
 
 WORK="$(mktemp -d dist/.macos-XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
@@ -78,28 +78,28 @@ STAGE="$WORK/volume"
 mkdir "$STAGE"
 if [[ "$SIGNER" == - ]]; then
   STATUS="Local test build • Ad-hoc signed"
-  DMG="dist/ZoomBagel_${VERSION}_${ARCH_LABEL}.dmg"
+  DMG="dist/ZipBagel_${VERSION}_${ARCH_LABEL}.dmg"
   codesign --force --sign - --identifier com.macyo.zoombagel.ffmpeg "$FF"
   codesign --force --sign - --identifier com.macyo.zoombagel "$APP"
 else
-  STATUS="Private test build • Signed with Developer ID • Notarized by Apple"
-  DMG="dist/ZoomBagel_${VERSION}_${ARCH_LABEL}_notarized.dmg"
+  STATUS="Signed with Developer ID • Notarized by Apple"
+  DMG="dist/ZipBagel_${VERSION}_${ARCH_LABEL}_notarized.dmg"
   SIGN=(codesign --force --timestamp --options runtime --sign "$SIGNER")
   "${SIGN[@]}" --identifier com.macyo.zoombagel.ffmpeg "$FF"
   "${SIGN[@]}" --identifier com.macyo.zoombagel --entitlements assets/macos/entitlements.plist "$APP"
 fi
 codesign --verify --deep --strict --verbose=2 "$APP"
 
-ditto "$APP" "$STAGE/ZoomBagel.app"
-touch "$STAGE/.zoombagel-installer"
+ditto "$APP" "$STAGE/ZipBagel.app"
+touch "$STAGE/.zipbagel-installer"
 {
-  printf 'ZoomBagel %s for %s\n%s\n\n' "$VERSION" "$PLATFORM" "$STATUS"
+  printf 'ZipBagel %s for %s\n%s\n\n' "$VERSION" "$PLATFORM" "$STATUS"
   cat packaging/macos-readme.txt
 } > "$STAGE/Read Me.txt"
 
-IMAGE="$WORK/ZoomBagel.dmg"
+IMAGE="$WORK/ZipBagel.dmg"
 "$DMGBUILD" -s packaging/dmg-settings.py -D "stage=$STAGE" \
-  "Install ZoomBagel $VERSION" "$IMAGE"
+  "Install ZipBagel $VERSION" "$IMAGE"
 if [[ "$SIGNER" != - ]]; then
   codesign --timestamp --sign "$SIGNER" --identifier com.macyo.zoombagel.dmg "$IMAGE"
   xcrun notarytool submit "$IMAGE" --keychain-profile "$PROFILE" --wait
@@ -111,9 +111,9 @@ if [[ "$SIGNER" != - ]]; then
 fi
 mv "$IMAGE" "$DMG"
 if [[ "$SIGNER" == - ]]; then
-  ditto -c -k --sequesterRsrc --keepParent "$APP" "$WORK/ZoomBagel.app.zip"
-  mv "$WORK/ZoomBagel.app.zip" dist/ZoomBagel.app.zip
-  shasum -a 256 "$DMG" dist/ZoomBagel.app.zip | tee dist/SHA256SUMS-macos.txt
+  ditto -c -k --sequesterRsrc --keepParent "$APP" "$WORK/ZipBagel.app.zip"
+  mv "$WORK/ZipBagel.app.zip" dist/ZipBagel.app.zip
+  shasum -a 256 "$DMG" dist/ZipBagel.app.zip | tee dist/SHA256SUMS-macos.txt
 else
   shasum -a 256 "$DMG" | tee "$DMG.sha256"
 fi

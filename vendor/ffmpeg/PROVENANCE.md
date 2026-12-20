@@ -1,6 +1,6 @@
-# FFmpeg provenance (ZoomBagel)
+# FFmpeg provenance (ZipBagel)
 
-ZoomBagel ships a **self-built LGPL** FFmpeg binary with release packages. Binaries are **not** committed to git; they are produced by the pinned scripts below and copied into the installer/app bundle at package time.
+ZipBagel ships a **self-built LGPL** FFmpeg binary with release packages. Binaries are **not** committed to git; they are produced by the pinned scripts below and copied into the installer/app bundle at package time.
 
 This document is an engineering compliance *approach*, not a lawyer sign-off. See [docs/FFMPEG-DISTRIBUTION.md](../../docs/FFMPEG-DISTRIBUTION.md).
 

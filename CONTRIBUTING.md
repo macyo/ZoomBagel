@@ -1,6 +1,6 @@
-# Contributing to ZoomBagel
+# Contributing to ZipBagel
 
-Thanks for helping improve ZoomBagel.
+Thanks for helping improve ZipBagel.
 
 ## Development
 

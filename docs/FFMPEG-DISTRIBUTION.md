@@ -1,6 +1,6 @@
-# FFmpeg distribution (ZoomBagel)
+# FFmpeg distribution (ZipBagel)
 
-Engineering approach for shipping a **self-contained** ZoomBagel with a pinned
+Engineering approach for shipping a **self-contained** ZipBagel with a pinned
 **LGPL** FFmpeg build. **This is not a lawyer sign-off.**
 
 ## Goals
@@ -16,7 +16,7 @@ Engineering approach for shipping a **self-contained** ZoomBagel with a pinned
 | macOS | mp4 | `h264_videotoolbox` | `aac` (native) | `libx264` |
 | Windows | mp4 | `h264_mf` | `aac` (native) | `libx264` |
 
-If the resolved FFmpeg binary lacks the platform encoder, ZoomBagel fails with a
+If the resolved FFmpeg binary lacks the platform encoder, ZipBagel fails with a
 clear product error (no silent software H.264 fallback).
 
 ## Binary locations (runtime)
@@ -49,7 +49,7 @@ Anyone can rebuild the same shape of binary by:
 2. Running the platform script above
 3. Comparing SHA-256 to `BUILD_INFO.txt` / release notes when published
 
-ZoomBagel’s application source (including these scripts and configure flags) is
+ZipBagel’s application source (including these scripts and configure flags) is
 in this repository. Upstream FFmpeg source remains at the pinned tag.
 
 ## Remaining legal-review assumptions

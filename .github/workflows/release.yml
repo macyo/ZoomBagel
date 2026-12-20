@@ -102,7 +102,7 @@ jobs:
       - name: Assert bundled FFmpeg in .app
         run: |
           set -euo pipefail
-          APP="$(find dist -maxdepth 2 -type d -name 'ZoomBagel.app' | head -n 1)"
+          APP="$(find dist -maxdepth 2 -type d -name 'ZipBagel.app' | head -n 1)"
           test -n "$APP"
           FF="$APP/Contents/Resources/bin/ffmpeg"
           test -x "$FF"
@@ -252,7 +252,7 @@ jobs:
         with:
           tag_name: ${{ needs.resolve-tag.outputs.tag }}
           target_commitish: ${{ needs.resolve-tag.outputs.sha }}
-          name: ZoomBagel ${{ needs.resolve-tag.outputs.tag }}
+          name: ZipBagel ${{ needs.resolve-tag.outputs.tag }}
           draft: true
           prerelease: false
           generate_release_notes: true
