@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Windows fixes
+
+- Show saving feedback immediately after Stop and encode microphone audio during recording to shorten long MP4 exports. Keep WAV recovery and retry from it if live audio encoding fails.
+
 ### Windows 0.1.8 candidate (Store 1.0.8.0)
 
 - Rename ZoomBagel to ZipBagel on the existing Microsoft Store product and launch it as ZipBagel.exe.

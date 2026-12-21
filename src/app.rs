@@ -389,7 +389,7 @@ impl ZipBagelApp {
         self.pending_restart = false;
         if let Some(rec) = &self.recorder {
             rec.request_stop();
-            self.status = "Finalizing...".into();
+            self.status = "Saving...".into();
         }
     }
 
@@ -440,7 +440,7 @@ impl ZipBagelApp {
             }
             RecordState::Finalizing => {
                 if !self.pending_restart {
-                    self.status = "Finalizing...".into();
+                    self.status = "Saving...".into();
                 }
             }
             RecordState::Recording => {}
@@ -558,7 +558,19 @@ impl eframe::App for ZipBagelApp {
             ctx.request_repaint_after(Duration::from_millis(repaint_ms));
         }
 
+        let finishing = self
+            .recorder
+            .as_ref()
+            .filter(|r| matches!(r.snapshot_state(), RecordState::Finalizing))
+            .map(|_| {
+                if self.pending_restart {
+                    "Restarting..."
+                } else {
+                    "Saving..."
+                }
+            });
         let hud = BubbleHudState {
+            finishing,
             recording: self.is_recording(),
             counting_down: self.is_preparing(),
             countdown_secs: self.countdown_secs_remaining(),
@@ -658,6 +670,8 @@ impl eframe::App for ZipBagelApp {
                     {
                         self.cancel_countdown_ui(ctx);
                     }
+                } else if finishing.is_some() {
+                    ui.spinner();
                 } else {
                     if ui
                         .add_sized(
