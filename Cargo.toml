@@ -1,6 +1,6 @@
 [package]
 name = "zoombagel"
-version = "0.1.8"
+version = "0.1.9"
 edition = "2021"
 description = "Cross-platform Loom-style screen recorder with circular webcam overlay"
 authors = ["ZoomBagel"]
@@ -13,7 +13,7 @@ readme = "README.md"
 [package.metadata.packager]
 product-name = "ZipBagel"
 identifier = "com.macyo.zoombagel"
-version = "0.1.8"
+version = "0.1.9"
 before-packaging-command = "cargo build --release"
 out-dir = "dist"
 # Windows NSIS/exe prefer .ico; PNG is runtime + packager fallback.

@@ -21,6 +21,7 @@ const WIN_COLOR_KEY: [u8; 3] = [255, 0, 255];
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BubbleHudState {
     pub recording: bool,
+    pub finishing: Option<&'static str>,
     pub counting_down: bool,
     /// Seconds remaining when `counting_down` (drawn inside the webcam circle).
     pub countdown_secs: Option<u32>,
@@ -212,7 +213,19 @@ pub fn show_bubble_viewport(
                         const ICON: [f32; 2] = [34.0, 34.0];
                         const GAP: f32 = 8.0;
 
-                        if hud.recording {
+                        if let Some(label) = hud.finishing {
+                            let pad = ((ui.available_width() - PILL[0]) * 0.5).max(0.0);
+                            ui.horizontal(|ui| {
+                                ui.add_space(pad);
+                                let text = egui::RichText::new(label).color(Color32::WHITE);
+                                ui.add_sized(
+                                    PILL,
+                                    egui::Button::new(text)
+                                        .fill(Color32::from_rgb(87, 54, 155))
+                                        .sense(egui::Sense::hover()),
+                                );
+                            });
+                        } else if hud.recording {
                             let cluster_w = PILL[0] + GAP + OSC_W + GAP + ICON[0];
                             let pad = ((ui.available_width() - cluster_w) * 0.5).max(0.0);
                             ui.horizontal(|ui| {

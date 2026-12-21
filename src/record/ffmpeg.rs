@@ -231,7 +231,81 @@ impl Drop for VideoEncoder {
     }
 }
 
+// Feed a second FFmpeg process while capturing. The bounded queue must never
+// block video capture. Any missed chunk invalidates the entire AAC sidecar.
+struct LiveAudio {
+    tx: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
+    worker: std::thread::JoinHandle<Result<PathBuf>>,
+}
+
+impl LiveAudio {
+    fn start(path: PathBuf, rate: u32, channels: u16, quality: Quality) -> Result<Self> {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(128);
+        let worker = std::thread::Builder::new()
+            .name("zipbagel-aac".into())
+            .spawn(move || {
+                let (_, mut cmd) = ffmpeg_command()?;
+                let mut child = cmd
+                    .args([
+                        "-v",
+                        "error",
+                        "-n",
+                        "-f",
+                        "wav",
+                        "-ignore_length",
+                        "1",
+                        "-i",
+                        "pipe:0",
+                        "-c:a",
+                        "aac",
+                        "-b:a",
+                        &format!("{}k", quality.audio_bitrate_k()),
+                    ])
+                    .arg(&path)
+                    .stdin(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()?;
+                let write_result = (|| -> Result<()> {
+                    let mut pipe = child.stdin.take().context("missing audio pipe")?;
+                    // Unknown WAV length on a non-seekable stream, read until EOF.
+                    write_wav_header(&mut pipe, rate, channels, 0)?;
+                    for bytes in rx {
+                        pipe.write_all(&bytes)?;
+                    }
+                    Ok(())
+                })();
+                let status = child.wait()?;
+                write_result?;
+                if !status.success() {
+                    bail!("Live audio encoder failed");
+                }
+                Ok(path)
+            })?;
+        Ok(Self {
+            tx: Some(tx),
+            worker,
+        })
+    }
+
+    fn push(&mut self, bytes: Vec<u8>) {
+        if self
+            .tx
+            .as_ref()
+            .is_some_and(|tx| tx.try_send(bytes).is_err())
+        {
+            self.tx = None;
+        }
+    }
+
+    fn finish(self) -> Option<PathBuf> {
+        let complete = self.tx.is_some();
+        drop(self.tx);
+        self.worker.join().ok()?.ok().filter(|_| complete)
+    }
+}
+
 pub struct WavWriter {
+    live: Option<LiveAudio>,
     file: BufWriter<File>,
     path: PathBuf,
     sample_rate: u32,
@@ -248,6 +322,7 @@ impl WavWriter {
         // Placeholder header; rewritten on finish.
         write_wav_header(&mut file, sample_rate, channels, 0)?;
         Ok(Self {
+            live: None,
             file,
             path: path.to_path_buf(),
             sample_rate,
@@ -256,17 +331,36 @@ impl WavWriter {
         })
     }
 
+    pub fn start_aac(&mut self, quality: Quality) {
+        self.live = LiveAudio::start(
+            self.path.with_extension("m4a"),
+            self.sample_rate,
+            self.channels,
+            quality,
+        )
+        .ok();
+    }
+
     pub fn write_samples_f32(&mut self, samples: &[f32]) -> Result<()> {
         if samples.len() > ((u32::MAX - 36 - self.data_bytes) / 2) as usize {
             bail!("Recording exceeded the WAV size limit");
         }
+        let mut bytes = Vec::with_capacity(samples.len() * 2);
         for &s in samples {
             let clipped = s.clamp(-1.0, 1.0);
             let i = (clipped * i16::MAX as f32) as i16;
-            self.file.write_all(&i.to_le_bytes())?;
-            self.data_bytes += 2;
+            bytes.extend_from_slice(&i.to_le_bytes());
+        }
+        self.file.write_all(&bytes)?;
+        self.data_bytes += bytes.len() as u32;
+        if let Some(live) = &mut self.live {
+            live.push(bytes);
         }
         Ok(())
+    }
+
+    pub fn finish_aac(&mut self) -> Option<PathBuf> {
+        self.live.take().and_then(LiveAudio::finish)
     }
 
     fn finalize_header(&mut self) -> Result<()> {
@@ -289,6 +383,7 @@ impl WavWriter {
 
 impl Drop for WavWriter {
     fn drop(&mut self) {
+        self.finish_aac();
         // Keep an interrupted take readable if video encoding failed early.
         if !self.path.as_os_str().is_empty() {
             let _ = self.finalize_header();
@@ -321,16 +416,47 @@ fn write_wav_header(
     Ok(())
 }
 
-pub fn mux_av(video: &Path, audio: &Path, output: &Path, quality: Quality) -> Result<()> {
-    let audio_br = format!("{}k", quality.audio_bitrate_k());
+pub fn mux_av(
+    video: &Path,
+    wav: &Path,
+    aac: Option<&Path>,
+    output: &Path,
+    quality: Quality,
+) -> Result<()> {
+    if output.exists() {
+        bail!("Staged output already exists");
+    }
+    if let Some(path) = aac {
+        if mux_tracks(video, path, output, None).is_ok() {
+            return Ok(());
+        }
+        // Only remove our failed staging file in this take's private directory.
+        if output.exists() {
+            fs::remove_file(output)?;
+        }
+    }
+    mux_tracks(video, wav, output, Some(quality))
+}
+
+fn mux_tracks(video: &Path, audio: &Path, output: &Path, encode: Option<Quality>) -> Result<()> {
     let (_, mut cmd) = ffmpeg_command()?;
     // Stage in the take directory. A short microphone stream must never truncate video.
-    let result = cmd
-        .args(["-v", "error", "-n", "-i"])
+    cmd.args(["-v", "error", "-n", "-i"])
         .arg(video)
         .arg("-i")
         .arg(audio)
-        .args(["-c:v", "copy", "-c:a", "aac", "-b:a", &audio_br])
+        .args(["-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy"]);
+    if let Some(quality) = encode {
+        cmd.args([
+            "-c:a",
+            "aac",
+            "-b:a",
+            &format!("{}k", quality.audio_bitrate_k()),
+        ]);
+    } else {
+        cmd.args(["-c:a", "copy"]);
+    }
+    let result = cmd
         .arg(output)
         .output()
         .context("combining microphone audio and video")?;
@@ -382,8 +508,7 @@ mod tests {
 
     #[test]
     fn resolver_prefers_bundled_layout_when_present() {
-        let tmp =
-            std::env::temp_dir().join(format!("zipbagel-ffmpeg-test-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("zipbagel-ffmpeg-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         #[cfg(target_os = "macos")]
         {
@@ -430,5 +555,22 @@ mod tests {
     fn required_encoder_is_not_libx264() {
         let enc = required_video_encoder();
         assert_ne!(enc, "libx264");
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    #[test]
+    fn full_queue_rejects_partial_audio_even_on_successful_exit() {
+        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        let mut live = LiveAudio {
+            tx: Some(tx),
+            worker: std::thread::spawn(|| Ok(PathBuf::from("partial.m4a"))),
+        };
+        live.push(vec![1, 2]);
+        live.push(vec![3, 4]);
+        assert!(live.finish().is_none());
     }
 }
