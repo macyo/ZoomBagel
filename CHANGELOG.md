@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-21
+
+- On macOS, Stop shows “Saving…” immediately. Encoding microphone audio during recording shortens the wait for long MP4s. If live encoding fails, ZipBagel retries with the saved WAV.
+
+## [0.1.8] - 2026-12-20
+
 - Launch as ZipBagel on Apple Silicon with the same purple ring and recording workflow.
 - Start with fresh settings and save new recordings to Movies/ZipBagel with a zipbagel- prefix. Existing files stay in place.
 

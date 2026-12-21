@@ -31,7 +31,7 @@ impl Take {
     }
 
     fn cleanup(&self) {
-        for name in ["video.mp4", "audio.wav", "export.mp4"] {
+        for name in ["video.mp4", "audio.wav", "audio.m4a", "export.mp4"] {
             let _ = fs::remove_file(self.0.join(name));
         }
         let _ = fs::remove_dir(&self.0);
@@ -239,6 +239,7 @@ fn capture_take(
         .context("Cannot start microphone. Check permissions or select another input")?;
     let rate = u64::from(mic.sample_rate) * u64::from(mic.channels);
     let mut wav = WavWriter::create(&take.0.join("audio.wav"), mic.sample_rate, mic.channels)?;
+    wav.start_aac(config.settings.quality);
     let mut samples = 0u64;
     let mut frames = 0u64;
     let mut previous = Vec::new();
@@ -322,6 +323,7 @@ fn capture_take(
         wav.write_samples_f32(&chunk)?;
         samples += chunk.len() as u64;
     }
+    let aac = wav.finish_aac();
     let audio = wav.finish()?;
     if discard.load(Ordering::SeqCst) {
         return Ok(None);
@@ -341,7 +343,13 @@ fn capture_take(
     }
     let video = encoder.finish()?;
     let staged = take.0.join("export.mp4");
-    mux_av(&video, &audio, &staged, config.settings.quality)?;
+    mux_av(
+        &video,
+        &audio,
+        aac.as_deref(),
+        &staged,
+        config.settings.quality,
+    )?;
     publish(&staged, &config.output)
         .with_context(|| format!("Cannot save {}", config.output.display()))?;
     if missed_camera && warning.is_none() {
@@ -385,6 +393,7 @@ mod tests {
         let quality = crate::settings::Quality::Medium;
         let mut video = VideoEncoder::start(&take.0.join("video.mp4"), 640, 360, 30, quality)?;
         let mut wav = WavWriter::create(&take.0.join("audio.wav"), 48000, 1)?;
+        wav.start_aac(quality);
         let mut frames = 0;
         let mut samples = 0;
         for n in [1600, 3200, 16000, 27200, 48000] {
@@ -399,7 +408,29 @@ mod tests {
             }
         }
         let staged = take.0.join("export.mp4");
-        mux_av(&video.finish()?, &wav.finish()?, &staged, quality)?;
+        let aac = wav.finish_aac().expect("live AAC encoder");
+        let video = video.finish()?;
+        let audio = wav.finish()?;
+        // A broken stream-copy path must not pass this check via WAV fallback.
+        let missing = take.0.join("missing.wav");
+        mux_av(&video, &missing, Some(&aac), &staged, quality)?;
+        check_tracks(&staged)?;
+
+        // Corrupt the sidecar and verify that the WAV fallback still saves both tracks.
+        fs::remove_file(&staged)?;
+        fs::write(&aac, b"invalid audio")?;
+        mux_av(&video, &audio, Some(&aac), &staged, quality)?;
+        check_tracks(&staged)?;
+        // An unavailable encoder (including queue overflow) skips AAC entirely.
+        fs::remove_file(&staged)?;
+        mux_av(&video, &audio, None, &staged, quality)?;
+        check_tracks(&staged)?;
+        take.cleanup();
+        fs::remove_dir(dir)?;
+        Ok(())
+    }
+
+    fn check_tracks(staged: &Path) -> Result<()> {
         let result = std::process::Command::new("ffprobe")
             .args([
                 "-v",
@@ -409,7 +440,7 @@ mod tests {
                 "-of",
                 "json",
             ])
-            .arg(&staged)
+            .arg(staged)
             .output()?;
         assert!(result.status.success());
         let probe: serde_json::Value = serde_json::from_slice(&result.stdout)?;
@@ -423,8 +454,7 @@ mod tests {
             let duration = stream["duration"].as_str().unwrap().parse::<f64>()?;
             assert!((duration - 2.0).abs() < 0.04);
         }
-        take.cleanup();
-        fs::remove_dir(dir)?;
+
         Ok(())
     }
 
