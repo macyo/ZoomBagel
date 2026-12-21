@@ -4,7 +4,7 @@
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
          IgnorableNamespaces="uap rescap">
   <Identity Name="MarcusHolland.ZoomBagel" Publisher="CN=535C1E58-345C-438D-BF12-D903262CE616"
-            Version="1.0.8.0" ProcessorArchitecture="x64" />
+            Version="1.0.9.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>ZipBagel</DisplayName>
     <PublisherDisplayName>Marcus Holland</PublisherDisplayName>
