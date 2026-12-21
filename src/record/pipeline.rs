@@ -413,7 +413,7 @@ mod tests {
         let audio = wav.finish()?;
         // A broken stream-copy path must not pass this check via WAV fallback.
         let missing = take.0.join("missing.wav");
-        mux_av(&video, &missing, Some(&aac), &staged, quality)?;;
+        mux_av(&video, &missing, Some(&aac), &staged, quality)?;
         check_tracks(&staged)?;
 
         // Corrupt the sidecar and verify that the WAV fallback still saves both tracks.
